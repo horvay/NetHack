@@ -2,7 +2,7 @@ class_name StatusScreenEffects
 extends CanvasLayer
 ## How some statuses feel on the map itself (drawn over the world, under the
 ## HUD and panels): blind darkens everything but a small circle around the
-## middle; confused or stunned make the view sway gently; hallucinating
+## hero. Confusion or stunning makes the view sway gently. Hallucination
 ## slowly shifts its colours. Reduced motion keeps the darkening and drops
 ## the movement and colour cycling.
 
@@ -10,6 +10,7 @@ const SHADER := """
 shader_type canvas_item;
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
 uniform float blind = 0.0;
+uniform vec2 focus = vec2(0.5);
 uniform float sway = 0.0;
 uniform float hue = 0.0;
 uniform float t = 0.0;
@@ -25,7 +26,7 @@ void fragment() {
 	uv += sway * vec2(sin(t * 1.7 + uv.y * 9.0), cos(t * 1.3 + uv.x * 7.0)) * 0.004;
 	vec3 c = texture(screen_tex, uv).rgb;
 	c = mix(c, hue_shift(c, t * 0.6), hue);
-	vec2 d = (UV - 0.5) * vec2(1.6, 1.0);
+	vec2 d = (UV - focus) * vec2(SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x, 1.0);
 	float dark = smoothstep(0.12, 0.55, length(d)) * blind;
 	float grey = dot(c, vec3(0.3, 0.59, 0.11));
 	c = mix(c, vec3(grey) * 0.6, blind * 0.5);
@@ -56,6 +57,8 @@ func setup(game_screen: GameScreen) -> void:
 	_rect.visible = false
 	add_child(_rect)
 	screen.state.status_changed.connect(_on_status)
+	if App.instance:
+		App.instance.settings.changed.connect(_on_status)
 
 
 func _on_status() -> void:
@@ -79,6 +82,12 @@ func _process(delta: float) -> void:
 	if not any:
 		return
 	_time += delta
+	if _now.blind > 0.0:
+		var hero := screen.world.actors.hero_node()
+		var focus := Vector2(0.5, 0.5)
+		if hero and _rect.size.x > 0 and _rect.size.y > 0 and not screen.world.away_from_hero():
+			focus = hero.get_global_transform_with_canvas().origin / _rect.size
+		_material.set_shader_parameter("focus", focus)
 	_material.set_shader_parameter("blind", _now.blind)
 	_material.set_shader_parameter("sway", _now.sway)
 	_material.set_shader_parameter("hue", _now.hue)

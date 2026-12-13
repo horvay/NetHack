@@ -1,0 +1,26 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "equipment/aimed-shortcuts",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 3,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "terrain": [
+      { "at": "east", "type": "floor" },
+      { "at": "north", "type": "floor" },
+      { "at": "northeast", "type": "floor" }
+    ]
+  },
+  "ground": [],
+  "monsters": [],
+  "inventory": [
+    { "typeId": "BOW", "identityKnown": true, "beatitude": "uncursed", "equipped": "wielded" },
+    { "typeId": "ARROW", "quantity": 12, "beatitude": "uncursed", "equipped": "quivered" },
+    { "typeId": "WAN_DIGGING", "charges": 3, "beatitude": "uncursed", "identityKnown": true },
+    { "typeId": "WAN_LIGHT", "charges": 3, "beatitude": "uncursed", "identityKnown": true }
+  ],
+  "expectedPublicFacts": { "inventoryRows": ["bow", "12 arrows", "wand of digging", "wand of light"] }
+}

@@ -10,7 +10,7 @@ func run() -> void:
 	var frames_seen := []
 	game.state.animation_ready.connect(func(frames: Array) -> void: frames_seen.append(frames))
 
-	# Throw the dagger north with classic keys: t, b, k.
+	# Throw the dagger west with the classic keys.
 	mark()
 	await type_text("t")
 	await wait_for_event(func(e: Dictionary) -> bool: return e.get("lifecycle") == "opened" and str(e.get("query", "")).to_lower().contains("throw"), "throw question")
@@ -21,11 +21,9 @@ func run() -> void:
 	await type_text(dagger)
 	await wait_for_event(func(e: Dictionary) -> bool: return e.get("promptPurpose") == "prompt.direction", "direction prompt")
 	await type_text("h")
-	while frames_seen.is_empty():
-		await get_tree().process_frame
-	await get_tree().create_timer(0.03).timeout
-	await RenderingServer.frame_post_draw
-	_save_now("dagger-in-flight")
+	if not await _wait_for_animation(frames_seen):
+		return
+	await screenshot("dagger-in-flight", 0.03)
 	var objects_in_flight := 0
 	for frame in frames_seen[0]:
 		for index in frame.cells:
@@ -48,13 +46,13 @@ func run() -> void:
 	expect(target.x >= 0, "found a far floor square in the same row")
 	mark()
 	await click_cell(target)
-	while frames_seen.is_empty():
-		await get_tree().process_frame
+	if not await _wait_for_animation(frames_seen):
+		note("target %s at %s, pointer %s, last request %s, hero %s, clicks %s" % [target, game.world.screen_of_cell(target), game.input_router._mouse_cell, game.state.request.get("kind", ""), game.state.map.hero, events_named("bridge_map_click_accepted", _cursor)])
+		return
 	await get_tree().create_timer(0.12).timeout
 	var hero_node := game.world.actors.hero_node()
 	var mid := hero_node.position / 32.0
-	await RenderingServer.frame_post_draw
-	_save_now("travel-mid-walk")
+	await screenshot("travel-mid-walk", 0.0)
 	note("hero sprite mid-walk at %s (from %s to %s)" % [mid, start, target])
 	expect(absf(mid.x - (target.x + 0.5)) > 0.6, "the hero is still walking, not blinked to the end")
 	await wait_for_command_prompt()
@@ -74,9 +72,8 @@ func run() -> void:
 	App.instance.settings.reduced_motion = false
 
 
-func _save_now(label: String) -> void:
-	var image := get_viewport().get_texture().get_image()
-	var path := output_dir.path_join("%02d-%s.png" % [screenshots.size() + 1, label])
-	image.save_png(path)
-	screenshots.append(path)
-	note("screenshot " + path)
+func _wait_for_animation(frames_seen: Array) -> bool:
+	var deadline := Time.get_ticks_msec() + 5000
+	while frames_seen.is_empty() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	return expect(not frames_seen.is_empty(), "received the animation frames")

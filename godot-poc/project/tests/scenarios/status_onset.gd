@@ -23,6 +23,7 @@ func run() -> void:
 	if expect(card != null, "a Hungry card was announced"):
 		expect(_card_text(card).contains("HUNGRY") and _card_text(card).contains("Eat soon"), "it names hunger and says what it means (%s)" % _card_text(card))
 		await screenshot("hungry-announced")
+		_check_notice(card)
 	expect(_badges().has("Hungry"), "a Hungry badge stays on the hero card (%s)" % [_badges()])
 
 	var potions := {}
@@ -38,6 +39,14 @@ func run() -> void:
 		await get_tree().create_timer(1.2).timeout
 		expect(game.status_effects.strength("blind") > 0.9, "the map darkens around the middle (%.2f)" % game.status_effects.strength("blind"))
 		await screenshot("blind-announced")
+		_check_notice(card)
+		get_window().size = Vector2i(1280, 720)
+		app.settings.minimap_size = "large"
+		app.settings.ui_scale = 1.5
+		app.settings.detailed_status = true
+		app.apply_ui_scale()
+		await screenshot("blind-resized", 0.35)
+		_check_notice(card)
 	expect(_badges().has("Blind"), "a Blind badge (%s)" % [_badges()])
 
 	await _quaff(potions.get("conf", ""))
@@ -46,6 +55,7 @@ func run() -> void:
 		await get_tree().create_timer(1.0).timeout
 		expect(game.status_effects.strength("sway") > 0.5 or not Motion.enabled(), "the view sways while confused (%.2f)" % game.status_effects.strength("sway"))
 		await screenshot("confused-announced")
+		_check_notice(card)
 	await get_tree().create_timer(0.4).timeout
 	await screenshot("badges", 0.2)
 	note("badges: %s" % [_badges()])
@@ -61,9 +71,20 @@ func run() -> void:
 	var said := " ".join(facts.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text)) if facts else ""
 	note("prayer facts: %s" % said)
 	expect(facts != null and said.contains("Blind") and said.contains("Confused"), "the pray question shows the hero's states, as plain facts")
+	expect(not is_instance_valid(announcer._notice) or not announcer._notice.visible, "the current notice is hidden while answering a question")
+	if question:
+		expect(not question.card.get_global_rect().intersects(game.hud.action_bar._dock.get_global_rect()), "the prayer question clears the dock")
 	await screenshot("pray-question")
 	await type_text("n")
 	await wait_for_command_prompt()
+
+func _check_notice(card: Control) -> void:
+	if not expect(is_instance_valid(card) and card.visible, "the current status is visible"):
+		return
+	var rect := card.get_global_rect()
+	expect(rect.size.x >= 250.0 and rect.size.y < 175.0 and get_viewport().get_visible_rect().encloses(rect), "the status text fits in a readable card (%s)" % rect)
+	expect(not rect.intersects(game.hud.hero_card.get_global_rect()) and not rect.intersects(game.hud.minimap.get_global_rect()), "the status card clears both corners")
+
 
 func _quaff(letter: String) -> void:
 	if letter == "":

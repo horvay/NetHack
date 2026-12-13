@@ -1,0 +1,19 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "container/stacked-sack",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": { "safeAreaAroundHero": 3, "lit": true, "suppressAdjacentMonsters": true, "pet": "none" },
+  "ground": [],
+  "monsters": [],
+  "inventory": [
+    { "typeId": "SACK", "locked": false, "trap": "none", "beatitude": "uncursed", "contents": [
+      { "typeId": "APPLE", "quantity": 3, "beatitude": "uncursed", "identityKnown": true, "beatitudeKnown": true },
+      { "typeId": "ARROW", "quantity": 6, "beatitude": "uncursed", "identityKnown": true, "beatitudeKnown": true },
+      { "typeId": "SCR_IDENTIFY", "beatitude": "uncursed", "identityKnown": true, "beatitudeKnown": true }
+    ] },
+    { "typeId": "DART", "quantity": 5, "beatitude": "uncursed", "identityKnown": true, "equipped": "quivered" },
+    { "typeId": "LOADSTONE", "quantity": 2, "beatitude": "cursed", "identityKnown": true, "beatitudeKnown": true }
+  ],
+  "expectedPublicFacts": { "inventoryRows": ["bag", "5 darts", "2 cursed loadstones"] }
+}

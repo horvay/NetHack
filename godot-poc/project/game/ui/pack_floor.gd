@@ -1,0 +1,133 @@
+class_name PackFloor
+extends PanelContainer
+## A strip of real stacks on the hero's square, always a drop target.
+## The full floor screen remains available for selections and long piles.
+
+signal pick_requested(id: int)
+signal drop_requested(id: int, amount: int)
+signal manage_requested
+
+var screen: GameScreen
+var items: HBoxContainer
+var title: Label
+var manage: Button
+
+
+func setup(game_screen: GameScreen) -> void:
+	screen = game_screen
+	add_theme_stylebox_override("panel", UiTheme.inset_style())
+	set_drag_forwarding(Callable(), _can_drop, _drop)
+	var column := VBoxContainer.new()
+	add_child(column)
+	var row := HBoxContainer.new()
+	column.add_child(row)
+	title = UiTheme.section("At your feet")
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(title)
+	manage = Button.new()
+	manage.text = "Pick up & drop"
+	manage.tooltip_text = "Select several stacks or choose quantities"
+	manage.pressed.connect(manage_requested.emit)
+	manage.set_drag_forwarding(Callable(), _can_drop, _drop)
+	row.add_child(manage)
+	items = HBoxContainer.new()
+	items.custom_minimum_size.y = 52
+	items.add_theme_constant_override("separation", 6)
+	column.add_child(items)
+	screen.state.pile_changed.connect(_on_pile)
+	screen.state.hero_moved.connect(func(_a: Vector2i, _b: Vector2i) -> void: refresh())
+	refresh()
+
+
+func _on_pile(cell: Vector2i) -> void:
+	if cell == screen.state.map.hero:
+		refresh()
+
+
+func refresh() -> void:
+	for child in items.get_children():
+		items.remove_child(child)
+		child.queue_free()
+	var pile := screen.state.map.pile(screen.state.map.hero)
+	title.text = "At your feet" if pile.is_empty() else "At your feet  ·  %d" % pile.size()
+	if pile.is_empty():
+		var text := UiTheme.caption("Drag an item here to drop it.")
+		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		items.add_child(text)
+		return
+	for item in pile.slice(0, 3):
+		var button := Button.new()
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		_build_stack(button, item)
+		button.tooltip_text = "%s\nClick to pick up or drag to your pack, gear or a quick slot" % ItemText.display_name(item)
+		var id := int(item.get("objectId", 0))
+		button.set_meta("floor_id", id)
+		button.pressed.connect(pick_requested.emit.bind(id))
+		button.set_drag_forwarding(_drag.bind(item, button), _can_drop, _drop)
+		items.add_child(button)
+	if pile.size() > 3:
+		var more := Button.new()
+		more.text = "+%d" % (pile.size() - 3)
+		more.pressed.connect(manage_requested.emit)
+		more.set_drag_forwarding(Callable(), _can_drop, _drop)
+		items.add_child(more)
+
+
+## At large interface scales three names can share as little as 300px.
+## Move the icon above the label and keep the quantity in its own corner.
+func _build_stack(button: Button, item: Dictionary) -> void:
+	var art := TextureRect.new()
+	art.texture = ItemText.icon(item, screen.state)
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(art)
+	var text := UiTheme.caption(ItemText.card_name(item), ItemText.name_color(item))
+	text.clip_text = true
+	text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.add_child(text)
+	var quantity := int(item.get("quantity", 1))
+	var count := UiTheme.caption(str(quantity), Color.WHITE, 15)
+	count.add_theme_constant_override("outline_size", 5)
+	count.visible = quantity > 1
+	button.add_child(count)
+	button.resized.connect(func() -> void:
+		var compact := button.size.x < 165
+		var width := button.size.x
+		art.position = Vector2((width - 28) / 2, 3) if compact else Vector2(8, (button.size.y - 38) / 2)
+		art.size = Vector2(28, 28) if compact else Vector2(38, 38)
+		count.position = Vector2(width - count.size.x - 6, 3) if compact else Vector2(7, 3)
+		text.add_theme_font_size_override("font_size", 14 if compact else 17)
+		text.position = Vector2(3, 29) if compact else Vector2(51, 0)
+		text.size = Vector2(width - 6, button.size.y - 30) if compact else Vector2(width - 58, button.size.y))
+
+
+func _drag(_at: Vector2, item: Dictionary, source: Control) -> Variant:
+	if not screen.state.is_waiting_for_command():
+		return null
+	source.set_drag_preview(UiTheme.drag_preview(item, screen.state))
+	return {"floor_id": int(item.get("objectId", 0)), "floor_item": item, "cell": screen.state.map.hero}
+
+
+func _can_drop(_at: Vector2, data: Variant) -> bool:
+	return data is Dictionary and data.has("inventory_slot") and not ItemText.is_worn_gear(data.inventory_slot) \
+		and screen.state.is_waiting_for_command()
+
+
+func _drop(_at: Vector2, data: Variant) -> void:
+	drop_requested.emit(int(data.inventory_slot.get("objectId", 0)), int(data.get("drop_count", 0)))
+
+
+func _notification(what: int) -> void:
+	if what not in [NOTIFICATION_DRAG_BEGIN, NOTIFICATION_DRAG_END] or not is_inside_tree():
+		return
+	var style := UiTheme.inset_style()
+	if what == NOTIFICATION_DRAG_BEGIN and _can_drop(Vector2.ZERO, get_viewport().gui_get_drag_data()):
+		style.border_color = UiTheme.TEAL
+		style.bg_color = Color("153434")
+	add_theme_stylebox_override("panel", style)

@@ -24,7 +24,7 @@ func run() -> void:
 	expect(food_before >= 2, "Valkyrie carries food rations (%d)" % food_before)
 	mark()
 	# NetHack's own D menus (typed D opens the floor-and-pack screen, tested in
-	# classic_keys_screens; "Partial stacks…" reaches these).
+	# classic_keys_screens; the classic menus still work).
 	game.send_keys("D")
 	var categories := await _wait_menu()
 	await screenshot("drop-categories")
@@ -49,7 +49,7 @@ func run() -> void:
 	expect(_quantity_of("food ration") == food_before - 1, "exactly one food ration dropped (have %d)" % _quantity_of("food ration"))
 
 	mark()
-	# NetHack's own pickup list (shops and Partial stacks… use it; typed ,
+	# NetHack's own pickup list (shops and Pickup menu… use it; typed ,
 	# opens the floor-and-pack screen, tested in classic_keys_screens).
 	game.send_keys(",")
 	await _wait_menu()

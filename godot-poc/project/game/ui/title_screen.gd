@@ -1,15 +1,23 @@
 class_name TitleScreen
 extends CanvasLayer
-## The front door: a living dungeon backdrop, the title, and the way in —
-## continue a saved hero, recover a crashed run, or forge a new one.
+## Saved or interrupted runs take priority. A fresh installation also
+## offers a one-click start with the same defaults as character creation.
 
 var app: App
 var root: Control
 var menu: VBoxContainer
-var showcase: TextureRect
 var status_label: Label
 var _saves: Array[Dictionary] = []
 var _checkpoints: Array[Dictionary] = []
+var _backdrop := DungeonBackdrop.new()
+var _column := VBoxContainer.new()
+var _title := Label.new()
+var _crest := Control.new()
+var _tagline := Label.new()
+var _gap := Control.new()
+var _showcase := HeroPortrait.new()
+var _primary: Button
+var _links: HBoxContainer
 
 
 func setup(p_app: App) -> void:
@@ -18,129 +26,179 @@ func setup(p_app: App) -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.theme = UiTheme.theme()
 	add_child(root)
-	root.add_child(DungeonBackdrop.new())
+	_backdrop.title = true
+	root.add_child(_backdrop)
+	root.add_child(_showcase)
+	_column.alignment = BoxContainer.ALIGNMENT_CENTER
+	_column.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	_column.add_theme_constant_override("separation", 0)
+	root.add_child(_column)
+	_crest.draw.connect(_ornament)
+	_column.add_child(_crest)
 
-	showcase = TextureRect.new()
-	showcase.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	showcase.anchor_left = 0.52
-	showcase.anchor_right = 0.98
-	showcase.anchor_top = 0.08
-	showcase.anchor_bottom = 0.98
-	showcase.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	showcase.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	showcase.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	showcase.modulate = Color(1, 1, 1, 0.0)
-	root.add_child(showcase)
-
-	var column := VBoxContainer.new()
-	column.position = Vector2(150, 150)
-	column.add_theme_constant_override("separation", 14)
-	root.add_child(column)
-	var title := Label.new()
-	title.text = "NetHack"
-	title.add_theme_font_override("font", UiTheme.heading_font())
-	title.add_theme_font_size_override("font_size", 132)
-	title.add_theme_color_override("font_color", UiTheme.GOLD)
-	title.add_theme_color_override("font_outline_color", Color(0.25, 0.12, 0.02, 0.9))
-	title.add_theme_constant_override("outline_size", 14)
-	title.add_theme_color_override("font_shadow_color", Color(1.0, 0.55, 0.15, 0.35))
-	title.add_theme_constant_override("shadow_offset_x", 0)
-	title.add_theme_constant_override("shadow_offset_y", 0)
-	title.add_theme_constant_override("shadow_outline_size", 40)
-	column.add_child(title)
-	var tagline := Label.new()
-	tagline.text = "Descend into the Dungeons of Doom and return with the Amulet of Yendor."
-	tagline.add_theme_font_override("font", UiTheme.italic_font())
-	tagline.add_theme_font_size_override("font_size", 24)
-	tagline.add_theme_color_override("font_color", UiTheme.INK_DIM)
-	column.add_child(tagline)
-	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 40)
-	column.add_child(gap)
+	_title.text = "NetHack"
+	_title.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_title.add_theme_font_override("font", UiTheme.heading_font())
+	_title.add_theme_color_override("font_color", Color.WHITE)
+	_title.add_theme_color_override("font_outline_color", Color("2a1813"))
+	_title.add_theme_constant_override("outline_size", 4)
+	_title.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.88))
+	_title.add_theme_constant_override("shadow_offset_x", 0)
+	_title.add_theme_constant_override("shadow_offset_y", 5)
+	_title.add_theme_constant_override("shadow_outline_size", 9)
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var gilt := ShaderMaterial.new()
+	gilt.shader = preload("res://game/ui/title_gold.gdshader")
+	_title.material = gilt
+	_title.resized.connect(func() -> void: gilt.set_shader_parameter("height", maxf(_title.size.y, 1.0)))
+	_column.add_child(_title)
+	_tagline.text = "Seek the Amulet of Yendor in the Dungeons of Doom."
+	_tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tagline.add_theme_font_override("font", UiTheme.italic_font())
+	_tagline.add_theme_color_override("font_color", UiTheme.INK)
+	_column.add_child(_tagline)
+	_column.add_child(_gap)
 	menu = VBoxContainer.new()
-	menu.add_theme_constant_override("separation", 10)
-	column.add_child(menu)
-	status_label = Label.new()
-	status_label.theme_type_variation = "CaptionLabel"
-	status_label.add_theme_color_override("font_color", UiTheme.WARN)
-	column.add_child(status_label)
+	_column.add_child(menu)
+	status_label = UiTheme.caption("", UiTheme.WARN, 17)
+	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_column.add_child(status_label)
+	root.resized.connect(_layout)
 	_build_menu()
+
+
+func _ornament() -> void:
+	var center := _crest.size * 0.5
+	var radius := center.y
+	var gold := UiTheme.GOLD
+	for side: int in [-1, 1]:
+		var d := Vector2.RIGHT * side
+		var edge := center + d * radius * 1.6
+		var point := center + d * center.x * 0.87
+		_crest.draw_line(edge, point, Color(gold, 0.64), 1.0, true)
+		_crest.draw_line(edge - Vector2.DOWN * 4, edge.lerp(point, 0.68) - Vector2.DOWN * 4, Color(gold, 0.32), 1.0, true)
+		for p in [edge, point]:
+			_crest.draw_colored_polygon(PackedVector2Array([p + d * 7, p + Vector2.UP * 3, p - d * 7, p + Vector2.DOWN * 3]), gold)
+	var amulet := TileResolver.shared().texture("amulet-of-yendor")
+	var extent := Vector2.ONE * radius
+	_crest.draw_texture_rect(amulet, Rect2(center - extent, 2.0 * extent), false)
+
+
+func _layout() -> void:
+	var view := root.size
+	var compact := view.y < 810
+	var crowded := compact and menu.get_child_count() >= 5
+	var width := clampf(view.x * 0.322, 460, 680)
+	_column.offset_left = minf(view.x * 0.11, maxf(38, (view.x * 0.56 - width) * 0.5))
+	_column.offset_right = _column.offset_left + width
+	_showcase.size = Vector2.ONE * minf(view.x * 0.43, view.y * 0.81)
+	_showcase.position = view * Vector2(0.733, 0.49) - _showcase.size * 0.5
+	_crest.custom_minimum_size.y = 36 if crowded else (48 if compact else 64)
+	_crest.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var font := UiTheme.heading_font()
+	var font_size := floori(100.0 * width * 0.97 / font.get_string_size(_title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 100).x)
+	_title.add_theme_font_size_override("font_size", mini(font_size, 70 if crowded else 160))
+	_tagline.add_theme_font_size_override("font_size", 18 if width < 540 else 22)
+	_gap.custom_minimum_size.y = 14 if crowded else clampf(view.y * 0.048, 20, 60)
+	menu.add_theme_constant_override("separation", 6 if compact else 12)
+	for button in menu.get_children():
+		if button is Button:
+			button.custom_minimum_size.y = (44 if crowded else (56 if compact else 70)) + (6 if button == _primary else 0)
+			button.add_theme_font_size_override("font_size", 19 if width < 535 else 23)
+	_links.custom_minimum_size.y = 48 if compact else 66
 
 
 func _build_menu() -> void:
 	for child in menu.get_children():
+		menu.remove_child(child)
 		child.queue_free()
 	var catalog := app.session.catalog()
 	_saves = catalog.saves()
 	_checkpoints = catalog.checkpoints()
+	_showcase.hide()
 	if not _saves.is_empty():
 		var save: Dictionary = _saves[0]
-		var character: Dictionary = save.character
-		var who := "%s the %s" % [save.name, CharacterOptions.ROLES.get(character.get("role", ""), {}).get("label", "adventurer")]
-		_add_button("Continue", who, func() -> void: app.continue_game(save), true)
-		_set_showcase(character)
-		_add_button("Saved heroes", "%d saved · continue or delete" % _saves.size(), _show_saves)
+		var role: String = CharacterOptions.ROLES.get(save.character.get("role", ""), {}).get("label", "adventurer")
+		_add_button("Continue", "%s  ·  %s" % [save.name, role], "stairs-down-action-icon", func() -> void: app.continue_game(save), true)
+		_showcase.show_character(save.character)
+		_showcase.show()
+		_add_button("Saved heroes", str(_saves.size()) + " saved", "magic-mapping-scroll", _show_saves)
 	if not _checkpoints.is_empty():
-		# The newest crashed run, by name; the rest (and discarding) behind
-		# one entry.
 		var newest: Dictionary = _checkpoints[0]
 		var hero := str(newest.get("name", ""))
-		_add_button("Recover " + (hero if hero != "" else "crashed game"), "Crashed · " + SaveCatalog.when(int(newest.modified)),
-			func() -> void: _recover(newest), _saves.is_empty())
+		_add_button("Recover " + (hero if hero != "" else "crashed game"), "", "brass-lantern", func() -> void: _recover(newest), _saves.is_empty())
 		if _saves.is_empty() and not (newest.get("character", {}) as Dictionary).is_empty():
-			_set_showcase(newest.character)
-		_add_button("Crashed runs", "%d · recover or discard" % _checkpoints.size(), _show_checkpoints)
-	_add_button("New adventure", "Choose your hero", func() -> void: app.show_character_creation(), _saves.is_empty() and _checkpoints.is_empty())
-	_add_button("Settings", "", func() -> void: _open_overlay(SettingsScreen))
-	_add_button("Help & guide", "", func() -> void: _open_overlay(HelpScreen))
-	_add_button("Quit", "", func() -> void: get_tree().quit())
-	if _saves.is_empty() and (_checkpoints.is_empty() or (_checkpoints[0].get("character", {}) as Dictionary).is_empty()):
-		_set_showcase({"role": "Val", "race": "Hum", "gender": "Fem"})
+			_showcase.show_character(newest.character)
+			_showcase.show()
+		_add_button("Crashed runs", "Recover or discard", "skeleton-key", _show_checkpoints)
+	var fresh := _saves.is_empty() and _checkpoints.is_empty()
+	_backdrop.show_citadel(not _showcase.visible)
+	_add_button("New adventure", "Choose your hero", "stairs-down-action-icon" if fresh else "open-door-action-icon", app.show_character_creation, fresh)
+	if fresh:
+		var icon := TileResolver.shared().player_avatar_id(CharacterCreation.DEFAULTS)
+		_add_button("Quick start", "Human Valkyrie", icon, _quick_start)
+	_links = HBoxContainer.new()
+	_links.add_theme_constant_override("separation", 10)
+	menu.add_child(_links)
+	_add_link("Settings", _open_overlay.bind(SettingsScreen))
+	_add_link("Field guide", _open_overlay.bind(HelpScreen))
+	_add_link("Quit", func() -> void: app.quit_handler.call())
+	_layout()
+	_primary.grab_focus.call_deferred()
 
 
-func _add_button(text: String, detail: String, callback: Callable, primary := false) -> void:
+func _quick_start() -> void:
+	var character := CharacterCreation.DEFAULTS.duplicate()
+	character.name = CharacterCreation.available_name(CharacterCreation._save_names(app.session.catalog()), character.gender)
+	app.start_game(CharacterOptions.spec(character))
+
+
+func _add_link(text: String, callback: Callable) -> void:
 	var button := Button.new()
-	button.focus_mode = Control.FOCUS_ALL
-	button.custom_minimum_size = Vector2(460, 64)
-	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	button.custom_minimum_size.y = 42
 	button.text = text
+	button.flat = true
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.add_theme_color_override("font_color", UiTheme.INK_DIM)
+	button.add_theme_font_size_override("font_size", 20)
+	button.pressed.connect(callback)
+	_links.add_child(button)
+
+
+func _add_button(text: String, detail: String, art: String, callback: Callable, primary := false) -> void:
+	var button := Button.new()
+	button.text = text
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.add_theme_font_override("font", UiTheme.heading_font())
+	button.add_theme_constant_override("h_separation", 15)
+	UiTheme.icon_button(button, art, 32)
+	if primary:
+		_primary = button
+	button.clip_text = true
+	button.tooltip_text = text + "  ·  " + detail if detail != "" else text
+	for state in ["normal", "hover", "pressed"]:
+		var fill := Color("49341cfa") if primary else Color("0d1a22de")
+		var trim := UiTheme.GOLD if primary else Color("617079")
+		if state != "normal":
+			fill = fill.lerp(trim, 0.18)
+			trim = UiTheme.GOLD.lightened(0.35)
+		var style := UiTheme.button_style(fill, trim, 5)
+		style.content_margin_left = 20
+		button.add_theme_stylebox_override(state, style)
+	button.add_theme_color_override("font_color", UiTheme.GOLD.lightened(0.26) if primary else UiTheme.INK)
 	if detail != "":
-		# The detail is a quieter caption on the right, not part of the verb.
-		var caption := Label.new()
-		caption.text = detail
-		caption.theme_type_variation = "CaptionLabel"
-		caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		caption.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-		caption.offset_left = -260
+		var caption := UiTheme.caption(detail, Color("ffe1a5") if primary else UiTheme.INK_DIM, 17)
+		caption.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+		caption.anchor_left = 0.56
 		caption.offset_right = -20
-		caption.offset_top = -12
-		caption.offset_bottom = 12
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		button.add_child(caption)
-		button.custom_minimum_size.x = 560
-	button.add_theme_font_override("font", UiTheme.heading_font())
-	button.add_theme_font_size_override("font_size", 22)
-	var normal := UiTheme.button_style(Color(0.06, 0.06, 0.08, 0.72), Color(1, 1, 1, 0.08), 8)
-	normal.content_margin_left = 22
-	var hover := UiTheme.button_style(Color(0.16, 0.12, 0.06, 0.9), Color(UiTheme.GOLD, 0.8), 8)
-	hover.content_margin_left = 30
-	button.add_theme_stylebox_override("normal", normal)
-	button.add_theme_stylebox_override("hover", hover)
-	button.add_theme_stylebox_override("focus", hover)
-	if primary:
-		button.add_theme_color_override("font_color", UiTheme.GOLD.lightened(0.2))
-		button.grab_focus.call_deferred()
 	button.pressed.connect(callback)
 	menu.add_child(button)
-
-
-func _set_showcase(character: Dictionary) -> void:
-	var resolver := TileResolver.shared()
-	var avatar := resolver.player_avatar_id(character)
-	showcase.texture = resolver.portrait(avatar)
-	var tween := showcase.create_tween()
-	tween.tween_property(showcase, "modulate:a", 0.85, 1.2)
 
 
 func _recover(checkpoint: Dictionary, overwrite_ok := false) -> void:
@@ -174,8 +232,11 @@ func _recover(checkpoint: Dictionary, overwrite_ok := false) -> void:
 
 func _show_checkpoints() -> void:
 	var card := ModalCard.new()
-	card.card_width = 620.0
+	card.card_width = 730.0
 	card.set_title("Crashed runs", "NetHack keeps a crashed run so it can be recovered. Discarding one deletes it for good.")
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 8)
+	card.scroll_body(list, mini(525, 68 * _checkpoints.size()), 248)
 	for checkpoint in _checkpoints:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
@@ -184,6 +245,7 @@ func _show_checkpoints() -> void:
 		var role := str(CharacterOptions.ROLES.get(str((checkpoint.get("character", {}) as Dictionary).get("role", "")), {}).get("label", ""))
 		label.text = "%s%s   ·   %s" % [hero if hero != "" else "Unknown hero", (" the " + role) if role != "" else "", SaveCatalog.when(int(checkpoint.modified))]
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		row.add_child(label)
 		var recover := Button.new()
 		recover.text = "Recover"
@@ -205,7 +267,8 @@ func _show_checkpoints() -> void:
 			root.add_child(confirm)
 			GamepadRouter.focus_dialog.call_deferred(confirm))
 		row.add_child(discard)
-		card.body.add_child(row)
+		row.custom_minimum_size.y = 60
+		list.add_child(row)
 	card.add_footer_button("Close  Esc", card.close, true)
 	root.add_child(card)
 	GamepadRouter.focus_dialog.call_deferred(card)
@@ -229,6 +292,11 @@ func _open_overlay(kind: Script) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_B:
+		var escape := InputEventKey.new()
+		escape.keycode = KEY_ESCAPE
+		escape.pressed = true
+		event = escape
 	# The topmost card (the last child) gets the keys.
 	var children := root.get_children()
 	children.reverse()
@@ -236,9 +304,6 @@ func _input(event: InputEvent) -> void:
 		if child is ModalCard and not child.is_queued_for_deletion() and event is InputEventKey and event.pressed:
 			# Keys the card doesn't use go on to the GUI (focus navigation);
 			# Esc closes a card that doesn't handle it.
-			if child.handle_key(event):
-				get_viewport().set_input_as_handled()
-			elif event.keycode == KEY_ESCAPE:
-				child.close()
+			if DialogHost.route_key(child, event):
 				get_viewport().set_input_as_handled()
 			return

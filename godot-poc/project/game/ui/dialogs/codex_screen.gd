@@ -1,6 +1,6 @@
 class_name CodexScreen
 extends DocumentCard
-## NetHack's discoveries (\ and `) as a codex: one tab per object class,
+## NetHack's discoveries (\ and `) as a codex: filter by object class,
 ## each discovery a card with its art, its name and the appearance it is
 ## known by ("runed dagger"), a mark for what the hero knew from the start
 ## (NetHack's "*"), and names the player gave ("called …"). Only what the
@@ -13,7 +13,21 @@ const CLASS_SYMBOLS := {"weapons": ")", "armor": "[", "rings": "=", "amulets": "
 
 var screen: GameScreen
 var groups: Array = []  # [{heading, symbol, entries: [{name, appearance, called, preknown, raw}]}]
-var _tabs: TabContainer
+const CATEGORY_ART := {
+	")": "weapon-class-icon", "[": "armor-class-icon", "=": "ring-class-icon",
+	"\"": "amulet-class-icon", "(": "tool-class-icon", "%": "food-class-icon",
+	"!": "potion-class-icon", "?": "scroll-class-icon", "+": "spellbook-class-icon",
+	"/": "wand-class-icon", "$": "gold-piece", "*": "gem-class-icon"
+}
+
+var search: LineEdit
+var _classes: ScrollContainer
+var _buttons: Array[Button] = []
+var _category := -1
+var _scroll: ScrollContainer
+var _grid: GridContainer
+var _none: Label
+var _summary: Label
 
 
 static func recognises(lines: Array) -> bool:
@@ -28,12 +42,12 @@ static func recognises(lines: Array) -> bool:
 func setup(game_screen: GameScreen, lines: Array) -> void:
 	screen = game_screen
 	_parse(lines)
-	card_width = 1180.0
+	card_width = 1260.0
 	var count := 0
 	for g in groups:
 		count += (g.entries as Array).size()
-	set_title("Discoveries", "%d object type%s known." % [count, "" if count == 1 else "s"] if count > 0 else "Nothing discovered yet.")
-	_build()
+	set_title("Discoveries")
+	_build(count)
 	var close_button := add_footer_button("Close  Esc", close)
 	set_meta("safe_focus", close_button)
 
@@ -64,36 +78,98 @@ func _parse(lines: Array) -> void:
 			"preknown": m.get_string(1) != "", "raw": text})
 
 
-func _build() -> void:
-	if groups.is_empty():
-		var none := Label.new()
-		none.text = "Nothing discovered yet. Identified objects and names you #call things appear here."
-		none.theme_type_variation = "CaptionLabel"
-		body.add_child(none)
+func _build(count: int) -> void:
+	if count == 0:
+		set_title("Discoveries", "Identified objects and names you give them will appear here.")
 		return
-	_tabs = TabContainer.new()
-	_tabs.custom_minimum_size = Vector2(0, 600)
-	body.add_child(_tabs)
-	for g in groups:
-		var scroll := ScrollContainer.new()
-		scroll.name = "%s (%d)" % [g.heading, (g.entries as Array).size()]
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		var grid := GridContainer.new()
-		grid.columns = 3
-		grid.add_theme_constant_override("h_separation", 10)
-		grid.add_theme_constant_override("v_separation", 8)
-		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		scroll.add_child(grid)
-		for entry in g.entries:
-			grid.add_child(_card(entry, str(g.symbol)))
-		_tabs.add_child(scroll)
+	search = LineEdit.new()
+	_classes = ScrollContainer.new()
+	_scroll = ScrollContainer.new()
+	_grid = GridContainer.new()
+	search.placeholder_text = "Search names or appearances…"
+	search.clear_button_enabled = true
+	search.custom_minimum_size.y = 44
+	search.text_changed.connect(_filter)
+	body.add_child(search)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	body.add_child(row)
+	_classes.custom_minimum_size.x = 224
+	_classes.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_classes.follow_focus = true
+	row.add_child(_classes)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 6)
+	_classes.add_child(list)
+	for i in range(-1, groups.size()):
+		var button := Button.new()
+		var label := "All" if i == -1 else str(groups[i].heading)
+		var total := count if i == -1 else (groups[i].entries as Array).size()
+		button.text = "%s  ·  %d" % [label, total]
+		button.tooltip_text = button.text
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		button.toggle_mode = true
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.custom_minimum_size.y = 45
+		UiTheme.icon_button(button, "sack" if i == -1 else CATEGORY_ART.get(groups[i].symbol, "crystal-ball"), 30)
+		button.pressed.connect(_select.bind(i))
+		list.add_child(button)
+		_buttons.append(button)
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	fit_height(_scroll, 548, 240)
+	row.add_child(_scroll)
+	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_grid.add_theme_constant_override("h_separation", 9)
+	_grid.add_theme_constant_override("v_separation", 8)
+	_scroll.add_child(_grid)
+	_scroll.resized.connect(func() -> void: _grid.columns = 3 if _scroll.size.x >= 890 else 2)
+	_none = UiTheme.caption("No matches in this category.", UiTheme.INK_DIM, 18)
+	_scroll.add_child(_none)
+	_summary = UiTheme.caption("")
+	_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(_summary)
+	footer.add_child(UiTheme.caption("✦  Known from the start     ", UiTheme.GOLD))
+	for i in groups.size():
+		for entry in groups[i].entries:
+			var panel := _card(entry, str(groups[i].symbol))
+			panel.set_meta("class_index", i)
+			_grid.add_child(panel)
+	_select(-1)
+
+
+func _select(index: int) -> void:
+	_category = index
+	for i in _buttons.size():
+		_buttons[i].set_pressed_no_signal(i == index + 1)
+	if _classes.is_inside_tree():
+		_classes.ensure_control_visible(_buttons[index + 1])
+	_filter(search.text)
+
+
+func _filter(query: String) -> void:
+	var terms := query.strip_edges().to_lower().split(" ", false)
+	var shown := 0
+	for panel in _grid.get_children():
+		var matches: bool = _category == -1 or _category == int(panel.get_meta("class_index"))
+		var raw := str(panel.get_meta("entry").raw).to_lower()
+		for term in terms:
+			matches = matches and raw.contains(term)
+		panel.visible = matches
+		shown += int(matches)
+	_grid.visible = shown != 0
+	_none.visible = shown == 0
+	_scroll.scroll_vertical = 0
+	_summary.text = "%d of %d known objects" % [shown, _grid.get_child_count()]
 
 
 func _card(entry: Dictionary, symbol: String) -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "Disc_%s" % str(entry.name).replace(" ", "_")
 	panel.set_meta("entry", entry)
-	panel.custom_minimum_size = Vector2(360, 64)
+	panel.custom_minimum_size = Vector2(236, 74)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var style := UiTheme.panel_style(Color(1, 1, 1, 0.04), Color(1, 1, 1, 0.1), 10, 1, 0)
 	style.content_margin_left = 8
 	style.content_margin_right = 10
@@ -119,13 +195,14 @@ func _card(entry: Dictionary, symbol: String) -> Control:
 	line.add_child(icon)
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	words.add_theme_constant_override("separation", 0)
+	words.add_theme_constant_override("separation", 1)
+	words.alignment = BoxContainer.ALIGNMENT_CENTER
 	line.add_child(words)
 	var title := Label.new()
 	title.text = str(entry.name).substr(0, 1).to_upper() + str(entry.name).substr(1)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title.add_theme_font_override("font", UiTheme.bold_font())
-	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_font_size_override("font_size", 18)
 	title.add_theme_color_override("font_color", UiTheme.GOLD if called else UiTheme.INK)
 	words.add_child(title)
 	var sub := Label.new()
@@ -133,19 +210,32 @@ func _card(entry: Dictionary, symbol: String) -> Control:
 	if str(entry.appearance) != "":
 		bits.append(str(entry.appearance))
 	if bool(entry.preknown):
-		bits.append("known from the start")
+		line.add_child(UiTheme.caption("✦", UiTheme.GOLD, 17))
 	sub.text = "   ·   ".join(bits)
-	sub.add_theme_font_size_override("font_size", 13)
+	sub.add_theme_font_size_override("font_size", 15)
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.visible = not bits.is_empty()
 	sub.add_theme_color_override("font_color", UiTheme.INK_DIM)
 	words.add_child(sub)
 	return panel
 
 
 func handle_key(event: InputEventKey) -> bool:
-	# Tab and arrows move between classes; any other key closes, as NetHack's
-	# window.
-	if event.pressed and _tabs and event.keycode in [KEY_TAB, KEY_LEFT, KEY_RIGHT]:
-		var step := -1 if event.keycode == KEY_LEFT or event.shift_pressed else 1
-		_tabs.current_tab = wrapi(_tabs.current_tab + step, 0, _tabs.get_tab_count())
+	if _buttons.is_empty() or event.keycode == KEY_ESCAPE:
+		return super(event)
+	if event.ctrl_pressed and event.keycode == KEY_F:
+		search.grab_focus()
+		search.select_all()
 		return true
+	if search.has_focus():
+		return false
+	# Tab and arrows move between classes. Other keys close NetHack's
+	# window as usual, unless the player is typing in the search field.
+	if event.pressed and event.keycode in [KEY_TAB, KEY_LEFT, KEY_RIGHT]:
+		var step := -1 if event.keycode == KEY_LEFT or event.shift_pressed else 1
+		_select(wrapi(_category + step, -1, groups.size()))
+		_buttons[_category + 1].grab_focus()
+		return true
+	if event.keycode in [KEY_UP, KEY_DOWN, KEY_ENTER, KEY_KP_ENTER] and get_viewport().gui_get_focus_owner() in _buttons:
+		return false
 	return super(event)

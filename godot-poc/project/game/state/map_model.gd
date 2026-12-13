@@ -78,6 +78,16 @@ func is_explored(pos: Vector2i) -> bool:
 	return not c.is_empty() and (str(c.get("char", " ")) != " " or str(c.get("semanticKind", "")) not in ["", "unexplored", "nothing"])
 
 
+## A player can try a direction without knowing what lies there. Distant
+## mouse destinations still require knowledge of the square. Column zero
+## is outside the playable NetHack level.
+func can_point_at(pos: Vector2i) -> bool:
+	if not in_bounds(pos) or pos.x == 0:
+		return false
+	var delta := pos - hero
+	return is_explored(pos) or (hero.x > 0 and maxi(absi(delta.x), absi(delta.y)) == 1)
+
+
 func is_visible(pos: Vector2i) -> bool:
 	return in_bounds(pos) and (vision[index_of(pos)] & VISION_SEEN) != 0
 

@@ -91,7 +91,8 @@ func _build() -> void:
 	grid.columns = 4 if compact else (3 if choices.size() != 4 else 2)
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 12)
-	body.add_child(grid)
+	var rows := ceili(float(choices.size()) / grid.columns)
+	scroll_body(grid, rows * (136 if compact else 162) - 12)
 	var focus: Button = null
 	for choice in choices:
 		var button := _tile(choice, compact)
@@ -108,7 +109,8 @@ func _build() -> void:
 func _tile(choice: Dictionary, compact := false) -> Button:
 	var button := Button.new()
 	button.name = "Choice_%s" % choice.selector
-	button.custom_minimum_size = Vector2(270, 108) if compact else Vector2(264, 150)
+	button.custom_minimum_size = Vector2(212, 124 if compact else 150)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.focus_mode = Control.FOCUS_ALL
 	button.tooltip_text = str(choice.text)
 	var lit := bool(choice.preselected)
@@ -126,7 +128,7 @@ func _tile(choice: Dictionary, compact := false) -> Button:
 	var resolver := TileResolver.shared()
 	if str(choice.icon) != "" and resolver.has_asset(str(choice.icon)):
 		var icon := TextureRect.new()
-		icon.custom_minimum_size = Vector2(0, 40 if compact else 64)
+		icon.custom_minimum_size = Vector2(0, 34 if compact else 60)
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST

@@ -80,3 +80,21 @@ static func category_color(category: String) -> Color:
 		"speech":
 			return Color("9fd8ff")
 	return Color("e9e1cf")
+
+
+## Reflow wrapped document lines at paragraph boundaries so that the reader
+## and the searchable history retain the same words, even across line breaks.
+static func paragraphs(lines: Array) -> Array:
+	var paragraphs: Array = []
+	var current: Array = []
+	for line in lines:
+		var t := str(line.get("text", "")).strip_edges()
+		if t == "":
+			if not current.is_empty():
+				paragraphs.append(" ".join(current))
+				current = []
+		else:
+			current.append(t)
+	if not current.is_empty():
+		paragraphs.append(" ".join(current))
+	return paragraphs

@@ -70,7 +70,8 @@ func _build() -> void:
 		column.add_child(heading)
 		var scroll := ScrollContainer.new()
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		scroll.custom_minimum_size = Vector2(0, 520)
+		scroll.follow_focus = true
+		fit_height(scroll, 520, 233)
 		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		column.add_child(scroll)
 		var list := VBoxContainer.new()
@@ -120,6 +121,7 @@ func _skill_row(row: Dictionary) -> Control:
 	title.add_theme_font_override("font", UiTheme.bold_font())
 	title.add_theme_font_size_override("font_size", 17)
 	title.add_theme_color_override("font_color", UiTheme.GOLD if ready else UiTheme.INK)
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	words.add_child(title)
 	var current := str(row.get("currentRank", ""))
 	var rank_line := HBoxContainer.new()
@@ -140,6 +142,8 @@ func _skill_row(row: Dictionary) -> Control:
 		rank.text = "%s · needs more skill slots" % current
 	else:
 		rank.text = current
+	rank.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rank.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rank_line.add_child(rank)
 	if ready:
 		var cost := int(row.get("nextCost", 0))
@@ -148,7 +152,7 @@ func _skill_row(row: Dictionary) -> Control:
 		button.custom_minimum_size = Vector2(0, 40)
 		button.add_theme_stylebox_override("normal", UiTheme.button_style(Color("4a3a12"), Color(UiTheme.GOLD, 0.95), 8))
 		button.pressed.connect(_advance.bind(row))
-		line.add_child(button)
+		words.add_child(button)
 		if Motion.enabled():
 			var tween := panel.create_tween().set_loops()
 			tween.tween_property(panel, "modulate", Color(1.15, 1.12, 1.0), 0.9).set_trans(Tween.TRANS_SINE)

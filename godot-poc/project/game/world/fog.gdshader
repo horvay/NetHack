@@ -7,13 +7,13 @@ uniform sampler2D vision_tex : filter_linear, repeat_disable;
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
 uniform vec2 map_cells = vec2(80.0, 21.0);
 uniform vec2 hero_cell = vec2(0.0, 0.0);
-uniform float torch_radius = 3.6;
+uniform float torch_radius = 4.5;
+uniform bool still = false;
 uniform vec3 torch_color : source_color = vec3(1.0, 0.72, 0.42);
 uniform vec3 memory_tint : source_color = vec3(0.50, 0.58, 0.82);
 uniform float memory_brightness = 0.34;
 uniform float blind = 0.0;
-// Matches the renderer's clear color so the map's edge never shows.
-uniform vec3 void_color : source_color = vec3(0.0235, 0.0275, 0.0392);
+
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -24,20 +24,24 @@ void fragment() {
 	vec4 v = texture(vision_tex, UV);
 	vec3 base = texture(screen_tex, SCREEN_UV).rgb;
 
-	float flicker = 0.94 + 0.06 * sin(TIME * 7.3) * sin(TIME * 3.1 + 1.7);
+	float t = still ? 0.0 : TIME;
+	float flicker = 0.98 + 0.02 * sin(t * 7.3) * sin(t * 3.1 + 1.7);
 	float dist = distance(cell, hero_cell + vec2(0.5));
 	float torch = (1.0 - smoothstep(0.6, torch_radius * flicker, dist));
 	float light = max(v.g, torch * 0.95);
 
 	// In sight: lit rooms at full strength, dark areas lit by the hero's torch.
-	vec3 seen = base * (0.30 + 0.78 * light);
-	seen += base * torch_color * torch * (1.0 - v.g) * 0.35;
-	seen = mix(seen, seen * torch_color * 1.15, torch * 0.18);
+	// The same light falls on the walls and the floor. Warm near the hero,
+	// cool in the distance. Preserve highlights on bright sprites.
+	vec3 shade = mix(vec3(0.77, 0.91, 1.03), vec3(1.35, 1.12, 0.83), torch);
+	vec3 seen = base * (0.33 + 0.71 * light) * shade;
+	seen += base * torch_color * torch * (1.0 - v.g) * 0.24;
+	seen = mix(seen, max(seen, base), smoothstep(0.48, 0.9, max(base.r, max(base.g, base.b))) * light);
 
 	// Remembered: cold, desaturated, dim.
 	float lum = dot(base, vec3(0.299, 0.587, 0.114));
 	vec3 remembered = mix(vec3(lum), base, 0.22) * memory_tint * memory_brightness;
-	remembered += (hash(floor(cell * 4.0) + floor(TIME * 2.0)) - 0.5) * 0.008;
+	remembered += (hash(floor(cell * 4.0) + floor(t * 2.0)) - 0.5) * 0.008;
 
 	float visible = smoothstep(0.15, 0.85, v.r) * (1.0 - blind);
 	vec3 color = mix(remembered, seen, visible);

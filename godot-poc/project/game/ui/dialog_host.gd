@@ -13,8 +13,10 @@ var active: Control
 var active_request: Dictionary = {}
 var banner: PanelContainer
 var banner_label: Label
-var banner_chips: HBoxContainer
-var _target_hint := ""
+var banner_chips: HFlowContainer
+var _keyboard_hint := ""
+var _pad_hint := ""
+var _target_detail := ""
 
 
 static func _strip_symbol(text: String) -> String:
@@ -40,10 +42,8 @@ func setup(game_screen: GameScreen) -> void:
 	screen.state.text_window_shown.connect(_on_text_window)
 	screen.state.autodescribe.connect(func(text: String) -> void:
 		if banner.visible and str(active_request.get("kind", "")) == "map_target":
-			banner_label.text = _target_hint + "\n" + _strip_symbol(text)
-			banner.reset_size()
-			banner.offset_left = -banner.size.x / 2.0
-			banner.offset_right = banner.size.x / 2.0)
+			_target_detail = "\n" + _strip_symbol(text)
+			relabel_banner())
 
 
 ## A dialog answering NetHack's current request is open (not just an
@@ -70,7 +70,22 @@ func confirm_action(action: Dictionary, run: Callable) -> void:
 		run.call()
 		return
 	var confirm := ConfirmDialog.new()
-	confirm.setup("%s?" % str(action.get("label", "Do it")), "Are you sure? You can turn these questions off in Settings.", str(action.get("label", "Yes")), run)
+	var label := str(action.get("label", "Continue")).trim_suffix("…")
+	var detail := "This action can hurt your hero."
+	match str(action.get("id", "")):
+		"stairs":
+			label = "Leave the dungeon"
+			detail = "Going up these stairs ends this run. To continue later, use Save and exit in the menu."
+		"eat", "eat-floor":
+			detail = "Some foods can harm your hero."
+		"break":
+			label = "Break this wand"
+			detail = "The wand will be destroyed. Its magic can harm you and anything nearby."
+		"pray":
+			detail = "Calling on your god too soon or too often can anger them."
+		"attack":
+			detail = "This creature may be friendly. Attacking can turn it against you."
+	confirm.setup(label + "?", detail, label, run)
 	root.add_child(confirm)
 	GamepadRouter.focus_dialog.call_deferred(confirm)
 
@@ -78,13 +93,20 @@ func confirm_action(action: Dictionary, run: Callable) -> void:
 func _input(event: InputEvent) -> void:
 	if blocking_modal() != null or not owns_input():
 		return
-	if event is InputEventKey and event.pressed:
-		if active.has_method("handle_key") and active.handle_key(event):
-			get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_ESCAPE:
-			if active.has_method("close"):
-				active.close()
-			get_viewport().set_input_as_handled()
+	if event is InputEventKey and event.pressed and route_key(active, event):
+		get_viewport().set_input_as_handled()
+
+
+## Pad B, the title overlay and in-game Escape use the same rule. Give
+## the field or modal first refusal, then close a plain navigation panel.
+static func route_key(dialog: Control, event: InputEventKey) -> bool:
+	if dialog.has_method("handle_key") and dialog.handle_key(event):
+		return true
+	if event.keycode == KEY_ESCAPE:
+		if dialog.has_method("close"):
+			dialog.close()
+		return true
+	return false
 
 
 ## A transfer screen hidden while NetHack asks something in the middle of
@@ -120,9 +142,10 @@ func _show(dialog: Control) -> void:
 	GamepadRouter.focus_dialog.call_deferred(dialog)
 	if dialog.has_signal("closed"):
 		dialog.closed.connect(_on_dialog_closed.bind(dialog))
-	screen.hud.inspector.hide_card()
+	screen.input_router.clear_hover()
 	# NetHack's own questions keep the feed readable: it may hold the context.
-	var large := dialog is InventoryScreen or dialog is EquipmentScreen or (dialog is ModalCard and (dialog as ModalCard).card_width >= 700.0)
+	var large := dialog is InventoryScreen or dialog is MovementMenu or dialog is ContextMenu \
+		or (dialog is ModalCard and (dialog as ModalCard).card_width >= 700.0)
 	_dim_feed(large and not dialog.has_meta("request_dialog"))
 
 
@@ -174,7 +197,7 @@ func _on_request(request: Dictionary) -> void:
 		screen.send_keys("y")
 		return
 	if _native_loot:
-		# NetHack's own loot menu was asked for (Partial stacks…, or the
+		# NetHack's own loot menu was asked for (Loot menu…, or the
 		# screen couldn't open): it lasts until NetHack is back at the
 		# command prompt after showing something.
 		if kind == "command" and _native_loot_seen:
@@ -199,6 +222,15 @@ func _on_request(request: Dictionary) -> void:
 		return
 	if kind == "command":
 		screen.state.next_menu_title = ""
+		var count := screen.input_router.manual_count
+		if count >= 0:
+			var cancel := ["Cancel  Esc", char(27), "Cancel  B"]
+			if count == 0:
+				_show_banner("Enter a number, then a command.", [cancel])
+			else:
+				_show_banner("Repeat %d   ·   Choose a command" % count, [
+					["Search  s", screen.input_router.finish_count.bind("s"), "Search"],
+					["Wait  .", screen.input_router.finish_count.bind("."), "Wait"], cancel])
 	if kind == "menu" and ItemPickScreen.routes(request, screen.state):
 		# A menu of items from the pack: the inventory's item grid.
 		var pick := ItemPickScreen.new()
@@ -257,20 +289,24 @@ func _on_request(request: Dictionary) -> void:
 			dialog.setup(screen, request)
 			_show(dialog)
 		"direction":
-			var keys := screen.state.dirchars.substr(0, 8)
-			var query := str(request.get("query", "")).strip_edges()
+			var raw := str(request.get("query", ""))
+			var query := raw.strip_edges()
+			var offered := screen.state.offered_directions(raw)
+			if offered != "":
+				query = query.left(query.rfind("[")).strip_edges()
 			if query == "" or query.begins_with("Choose a direction"):
 				query = "Which direction?"
-			var raw := str(request.get("query", ""))
-			var offered := screen.state.offered_directions(raw)
-			var how := GamepadRouter.hint("Click toward it, or press %s / arrows" % keys, "Point with the stick  ·  A here  ·  bumpers up/down  ·  B cancel")
+			var chips := [
+				["Up  <", "<", "Up  LB"], ["Here  .", ".", "Here  A"], ["Down  >", ">", "Down  RB"],
+			].filter(func(chip: Array) -> bool: return screen.state.offers_direction(raw, chip[1]))
+			chips.append(["Cancel  Esc", char(27), "Cancel  B"])
 			if offered != "":
-				# Only what NetHack listed ("[>]"): name just those.
-				how = GamepadRouter.hint("Works toward %s: press %s" % [screen.input_router._direction_words(offered), " ".join(Array(offered.to_utf8_buffer()).map(func(c: int) -> String: return char(c)))],
-					"Works toward %s  ·  B cancel" % screen.input_router._direction_words(offered))
-			var chips := [["Up  <", "<"], ["Here  .", "."], ["Down  >", ">"]].filter(func(chip: Array) -> bool: return screen.state.offers_direction(raw, chip[1]))
-			chips.append([GamepadRouter.hint("Cancel  Esc", "Cancel  B"), char(27)])
-			_show_banner("%s   %s" % [query.trim_suffix(":"), how], chips)
+				var valid := screen.input_router._direction_words(offered)
+				_show_banner("%s   ·   Choose %s." % [query.trim_suffix(":"), valid], chips)
+			else:
+				var question := query.trim_suffix(":") + "   ·   "
+				_show_banner(question + "Click on the map or use the arrow keys.", chips,
+					question + "Aim with the stick or D-pad.")
 		"map_target":
 			if MapModel.in_bounds(pending_target):
 				var cell := pending_target
@@ -280,7 +316,6 @@ func _on_request(request: Dictionary) -> void:
 			elif _getpos_purpose(request) == "travel":
 				# _ travel: the places the hero knows on this level, one click
 				# each (NetHack's < > _ keys still jump the cursor).
-				_target_hint = GamepadRouter.hint("Travel where?  Click a spot, or pick a place:", "Travel where?  Pick a spot with the stick.")
 				var chips: Array = []
 				var places := travel_destinations().slice(0, 6)
 				var seen := {}
@@ -293,22 +328,23 @@ func _on_request(request: Dictionary) -> void:
 						# Two fountains: say which ("Fountain, 8 east").
 						label += ", " + _bearing(cell - screen.state.map.hero)
 					chips.append([label, func() -> void: screen.send_map_click(cell)])
-				chips.append([GamepadRouter.hint("Cancel  Esc", "Cancel  B"), char(27)])
-				_show_banner(_target_hint, chips)
+				chips.append(["Cancel  Esc", char(27), "Cancel  B"])
+				var how := "Click a square." if places.is_empty() else "Click a square or choose a destination."
+				_show_banner("Travel where?  " + how, chips,
+					"Travel where?  Move the cursor with the stick and press A.")
 			elif _getpos_purpose(request) == "terrain":
 				# #terrain: NetHack shows the level as remembered until a key;
 				# its own words say which view ("Showing known terrain and
 				# traps only...").
 				var said: Array = screen.state.messages.recent(3).filter(func(m: Dictionary) -> bool: return str(m.get("text", "")).begins_with("Showing ") and str(m.get("text", "")).ends_with(" only..."))
 				var view := str(said[-1].get("text", "")).trim_suffix("...") if not said.is_empty() else "Showing the terrain you remember"
-				_target_hint = GamepadRouter.hint("%s.  Esc to return." % view, "%s.  B to return." % view)
-				_show_banner(_target_hint, [[GamepadRouter.hint("Return  Esc", "Return  B"), char(27)]])
+				_show_banner(view + ".", [["Return  Esc", char(27), "Return  B"]])
 			else:
-				_target_hint = GamepadRouter.hint("Choose a spot on the map.  Click it, or move the cursor with direction keys and press . or ,  —  Esc to cancel.",
-					"Choose a spot on the map.  Move with the stick, A to pick it  —  B to cancel.")
-				_show_banner(_target_hint)
+				_show_banner("Click a square or move the cursor with the arrows.",
+					[["Select  .", ".", "Select  A"], ["Cancel  Esc", char(27), "Cancel  B"]],
+					"Move the cursor with the stick.")
 		"key":
-			_show_banner(GamepadRouter.hint("Press any key to continue.", "Press A to continue."))
+			_show_banner("Press any key to continue.", [["Continue", " "]], "Press A to continue.")
 
 
 func _is_document(request: Dictionary) -> bool:
@@ -363,7 +399,7 @@ func _document_screen(lines: Array) -> ModalCard:
 	var record := RecordScreen.kind_of(lines)
 	if record != "":
 		var doc := RecordScreen.new()
-		doc.setup(lines, record)
+		doc.setup(lines, record, screen.state.character)
 		return doc
 	return null
 
@@ -372,53 +408,89 @@ func _document_screen(lines: Array) -> ModalCard:
 
 func _build_banner() -> void:
 	banner = PanelContainer.new()
-	banner.add_theme_stylebox_override("panel", UiTheme.panel_style(Color(0.08, 0.07, 0.04, 0.92), Color(UiTheme.GOLD, 0.6), 10, 1, 16))
+	UiTheme.frame(banner, 12, 16)
 	banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	banner.anchor_left = 0.5
-	banner.anchor_right = 0.5
+	banner.offset_top = 16
 	banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	banner.offset_top = 22
-	banner.mouse_filter = Control.MOUSE_FILTER_PASS
+	banner.mouse_filter = Control.MOUSE_FILTER_STOP
+	banner.mouse_entered.connect(screen.input_router.clear_hover)
 	banner.visible = false
 	root.add_child(banner)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14)
-	banner.add_child(row)
-	banner_label = Label.new()
-	banner_label.add_theme_font_size_override("font_size", 19)
-	banner_label.add_theme_color_override("font_color", UiTheme.GOLD.lightened(0.3))
-	banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(banner_label)
-	banner_chips = HBoxContainer.new()
-	banner_chips.add_theme_constant_override("separation", 6)
-	row.add_child(banner_chips)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 7)
+	banner.add_child(column)
+	banner_label = UiTheme.caption("", UiTheme.GOLD.lightened(0.25), 19)
+	banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(banner_label)
+	banner_chips = HFlowContainer.new()
+	banner_chips.alignment = FlowContainer.ALIGNMENT_CENTER
+	banner_chips.add_theme_constant_override("h_separation", 6)
+	banner_chips.add_theme_constant_override("v_separation", 5)
+	column.add_child(banner_chips)
+	root.resized.connect(_fit_banner)
+	screen.hud.hero_card.resized.connect(_fit_banner)
+	screen.hud.minimap.size_changed.connect(_fit_banner)
 
 
-func _show_banner(text: String, chips: Array = []) -> void:
-	banner_label.text = text
+func _fit_banner() -> void:
+	if banner.visible:
+		banner.offset_top = 30.0 if screen.danger and screen.danger.panel.visible else 16.0
+		screen.hud.place_banner(banner, 724.0)
+
+
+## Update existing controls in place when changing devices. Replacing a
+## hovered button on mouse-down would lose the click that switched back.
+func relabel_banner() -> void:
+	if not banner.visible:
+		return
+	banner_label.text = GamepadRouter.hint(_keyboard_hint, _pad_hint) + _target_detail
+	for button: Button in banner_chips.get_children():
+		var text := GamepadRouter.hint(button.get_meta("keyboard"), button.get_meta("pad"))
+		button.text = text if Motion.key_hints() else text.get_slice("  ", 0)
+	_fit_banner()
+	_fit_banner.call_deferred()
+
+
+func _show_banner(text: String, chips: Array = [], pad_text := "") -> void:
+	_keyboard_hint = text
+	_pad_hint = pad_text if pad_text != "" else text
+	_target_detail = ""
 	for child in banner_chips.get_children():
+		banner_chips.remove_child(child)
 		child.queue_free()
 	for chip in chips:
 		var button := Button.new()
-		button.text = chip[0]
+		button.set_meta("keyboard", chip[0])
+		button.set_meta("pad", chip[2] if chip.size() >= 3 else chip[0])
 		button.focus_mode = Control.FOCUS_NONE
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		button.custom_minimum_size = Vector2(0, 36)
-		if chip[1] is Callable:
-			button.pressed.connect(chip[1])
-		else:
-			var keys: String = chip[1]
-			button.pressed.connect(func() -> void:
-				if keys == char(27):
-					screen.send_keycode(27)
-				else:
-					screen.send_keys(keys))
+		button.add_theme_font_size_override("font_size", 17)
+		if chip[1] is Callable or chip[1] != char(27):
+			UiTheme.accent_button(button, UiTheme.TEAL)
+		button.pressed.connect(_answer_banner.bind(chip[1], active_request))
 		banner_chips.add_child(button)
 	banner.visible = true
-	banner.reset_size()
-	banner.offset_left = -banner.size.x / 2.0
-	banner.offset_right = banner.size.x / 2.0
+	relabel_banner()
 	banner.modulate.a = 0.0
-	banner.create_tween().tween_property(banner, "modulate:a", 1.0, 0.15)
+	banner.create_tween().tween_property(banner, "modulate:a", 1.0, 0.12)
+
+
+func _answer_banner(answer: Variant, request: Dictionary) -> void:
+	if not banner.visible or not is_same(request, screen.state.request):
+		return
+	if answer is Callable:
+		answer.call()
+	elif answer == char(27):
+		if screen.input_router.manual_count >= 0:
+			screen.input_router.finish_count(char(27))
+		else:
+			screen.send_keycode(27)
+	elif request.get("kind") == "direction":
+		screen.input_router.answer_direction(str(answer))
+	else:
+		screen.send_keys(str(answer))
 
 
 ## Where the hero can travel on this level, nearest first: [label, cell]
@@ -477,6 +549,14 @@ func open_panel(name: String) -> void:
 		active.close()
 	var panel: Control = null
 	match name:
+		"quick_items":
+			var shortcuts := QuickItemMenu.new()
+			shortcuts.setup(screen)
+			panel = shortcuts
+		"movement":
+			var movement := MovementMenu.new()
+			movement.setup(screen)
+			panel = movement
 		"palette":
 			var palette := CommandPalette.new()
 			palette.setup(screen, "ui")
@@ -538,7 +618,7 @@ func _note_answer(query: String, key: String) -> void:
 		_last_applied = key
 
 
-## Shows NetHack's own loot menu for the next open (Partial stacks…).
+## Shows NetHack's own loot menu for the next open (Loot menu…).
 func want_native_loot() -> void:
 	_native_loot = true
 	_native_loot_seen = false

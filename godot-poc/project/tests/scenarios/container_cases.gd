@@ -2,7 +2,7 @@ extends Scenario
 ## The hard container cases (bridge fixtures):
 ##   1. a large box and a chest on one square: #loot asks which (NetHack's
 ##      own menu), the box's screen opens, "Take all" moves its three stacks
-##      in one command and one turn, and "Partial stacks…" really gives
+##      in one command and one turn, and "Loot menu…" really gives
 ##      NetHack's own menus (not the same screen again);
 ##   2. a confused hero: #loot runs once, never a second time behind the
 ##      player's back (confusion's random parts are rolled once, as in tty);
@@ -85,12 +85,12 @@ func _box_and_chest() -> void:
 	expect(transfers.size() == 1, "in one command (%d)" % transfers.size())
 	expect(game.state.status.number(StatusModel.Field.TIME) <= turn + 1, "and one turn")
 	await screenshot("box-emptied")
-	# Partial stacks…: NetHack's own menus, all the way.
-	await click_control(_footer_button(view, "Partial stacks"))
+	# Loot menu…: NetHack's own menus, all the way.
+	await click_control(_footer_button(view, "Loot menu"))
 	var asked := await wait_for_event(func(e: Dictionary) -> bool: return e.get("name") == "shim_select_menu", "NetHack's loot menu")
 	await get_tree().create_timer(0.3).timeout
 	var native := game.dialogs.active as MenuDialog
-	if expect(native != null and str(native.request.get("prompt", "")).to_lower().contains("loot which"), "Partial stacks… shows NetHack's own Loot which containers?"):
+	if expect(native != null and str(native.request.get("prompt", "")).to_lower().contains("loot which"), "Loot menu… shows NetHack's own Loot which containers?"):
 		for row in native.rows:
 			if str(row.item.get("text", "")).contains("large box"):
 				await click_control(row)
@@ -124,6 +124,8 @@ func _confused() -> void:
 	if expect(game.dialogs.active is ContainerScreen, "the screen opened for the confused hero"):
 		expect((game.dialogs.active as ContainerScreen).contents.size() == 2, "the screen lists the box's contents")
 	await screenshot("confused-loot")
+	var notice := game.status_announcer._notice
+	expect(not is_instance_valid(notice) or not notice.visible, "the notice stays out of the loot dialog")
 
 
 func _cursed_bag() -> void:

@@ -8,8 +8,8 @@ extends RefCounted
 
 static func describe(state: GameState, cell: Vector2i) -> Dictionary:
 	var c := state.map.cell(cell)
-	if c.is_empty() or not state.map.is_explored(cell):
-		return {}
+	if not state.map.is_explored(cell):
+		return {"title": "Unexplored", "lines": []} if state.map.can_point_at(cell) else {}
 	var title := ""
 	var lines: Array[String] = []
 	var actor := str(c.get("actorId", ""))

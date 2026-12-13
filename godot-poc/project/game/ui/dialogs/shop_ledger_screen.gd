@@ -139,7 +139,7 @@ func _build() -> void:
 		note.theme_type_variation = "CaptionLabel"
 		column.add_child(note)
 		count += 1
-	scroll.custom_minimum_size = Vector2(0, clampi(count * 58 + 10, 80, 600))
+	fit_height(scroll, clampi(count * 58 + 10, 80, 600))
 
 
 func _row(row: Dictionary) -> Control:

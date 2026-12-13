@@ -27,14 +27,8 @@ func run() -> void:
 	# changes, while it is still on screen.
 	var arrival := {}
 	game.state.level_changed.connect(func(_depth: int) -> void:
-		if arrival.is_empty():
-			arrival["pending"] = true
-			await get_tree().create_timer(0.5).timeout
-			await RenderingServer.frame_post_draw
-			var path := output_dir.path_join("level-2-arrival.png")
-			get_viewport().get_texture().get_image().save_png(path)
-			arrival["banner"] = game.hud.level_banner.modulate.a
-			arrival["path"] = path, CONNECT_ONE_SHOT)
+		await screenshot("level-2-arrival", 0.5)
+		arrival["banner"] = game.hud.level_banner.modulate.a, CONNECT_ONE_SHOT)
 	for attempt in 8:
 		if game.state.map.depth >= 2:
 			break
@@ -55,7 +49,7 @@ func run() -> void:
 			var chips: Array = game.dialogs.banner_chips.get_children().filter(func(b: Node) -> bool: return not b.is_queued_for_deletion()).map(func(b: Button) -> String: return b.text)
 			note("banner chips: %s" % [chips])
 			expect(not chips.any(func(t: String) -> bool: return t.begins_with("Up")), "no Up chip when digging up isn't offered")
-			expect(game.dialogs.banner_label.text.contains("Works toward down"), "the banner names only the offered direction (%s)" % game.dialogs.banner_label.text)
+			expect(game.dialogs.banner_label.text.contains("Choose down."), "the banner names only the offered direction (%s)" % game.dialogs.banner_label.text)
 			for dir in GameState.DIRECTION_ORDER:
 				if offered != "" and not offered.contains(game.state.direction_key(dir)):
 					var since := events.size()
@@ -64,13 +58,21 @@ func run() -> void:
 					expect(events_named("bridge_command", since).is_empty() and game.state.request.get("kind") == "direction", "a click on a direction NetHack didn't offer sends nothing")
 					await screenshot("dig-refused-click")
 					break
-		await type_text(">")
+			var before_pad := events.size()
+			for button in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_A, JOY_BUTTON_DPAD_UP]:
+				await _tap(button)
+			expect(game.state.request.get("kind") == "direction" and events_named("bridge_prompt_answer", before_pad).is_empty(), "the pad also ignores unavailable directions")
+			expect(game.dialogs.banner_chips.get_child(0).text == "Down  RB", "the hint changes with the input device")
+			expect(not game.hud.inspector.visible, "switching to the controller clears the mouse inspector")
+			await screenshot("pad-down")
+			await _tap(JOY_BUTTON_RIGHT_SHOULDER)
+		else:
+			await type_text(">")
 		await wait_for_command_prompt(30.0)
-	while not arrival.has("path"):
+	var deadline := Time.get_ticks_msec() + 5000
+	while not arrival.has("banner") and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
-	screenshots.append(arrival.path)
-	note("screenshot %s (banner opacity %.2f)" % [arrival.path, arrival.banner])
-	expect(float(arrival.banner) > 0.5, "the level banner shows on arrival")
+	expect(float(arrival.get("banner", 0)) > 0.5, "the level banner shows on arrival")
 	await screenshot("level-2", 2.0)
 	expect(game.state.map.depth == 2, "dug through to dungeon level 2")
 	for i in 14:
@@ -135,16 +137,16 @@ func run() -> void:
 			await _wheel(beside, MOUSE_BUTTON_WHEEL_UP)
 			expect(feed.back == 0 and game.world._zoom_index != zoom_before, "the wheel beside a short line zooms the map (%d -> %d)" % [zoom_before, game.world._zoom_index])
 			await _wheel(beside, MOUSE_BUTTON_WHEEL_DOWN)
-			await settle_camera()
+			await get_tree().create_timer(0.36).timeout
 			await settle_camera()
 			var expected_cell := game.world.cell_at_screen(beside)
 			var click_since := events.size()
 			await click_at(beside)
 			await get_tree().create_timer(0.3).timeout
-			if game.state.map.is_explored(game.world.cell_at_screen(beside)):
+			if game.state.map.is_explored(expected_cell):
 				expect(not events_named("bridge_map_click_accepted", click_since).is_empty() or game.world.cell_at_screen(beside) == game.state.map.hero, "the click beside the line travelled on the map")
 			else:
-				note("no explored square beside the line; the click check is skipped")
+				expect(events_named("bridge_map_click_accepted", click_since).is_empty() and commands_run(0, click_since).is_empty(), "clicking distant unknown space beside the line does not spend a turn")
 			# (Within a cell: the camera may still ease by a fraction of a pixel.)
 			var off: Vector2i = game.input_router._mouse_cell - expected_cell
 			expect(absi(off.x) <= 1 and absi(off.y) <= 1, "the pointer beside the line reached the map (cell %s, expected %s)" % [game.input_router._mouse_cell, expected_cell])
@@ -171,7 +173,17 @@ func _down_stairs() -> Vector2i:
 	return Vector2i(-1, -1)
 
 
+func _tap(button: JoyButton) -> void:
+	for pressed in [true, false]:
+		var event := InputEventJoypadButton.new()
+		event.button_index = button
+		event.pressed = pressed
+		Input.parse_input_event(event)
+		await get_tree().process_frame
+
+
 func _wheel(at: Vector2, button: MouseButton) -> void:
+	at = _window_point(at)
 	var motion := InputEventMouseMotion.new()
 	motion.position = at
 	motion.global_position = at

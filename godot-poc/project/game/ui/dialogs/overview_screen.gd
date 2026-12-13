@@ -70,10 +70,15 @@ func _parse(lines: Array) -> void:
 func _build() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
-	body.add_child(row)
+	var across := ScrollContainer.new()
+	across.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	across.add_child(row)
+	body.add_child(across)
 	for branch in branches:
 		var column := VBoxContainer.new()
-		column.custom_minimum_size = Vector2(340, 0)
+		column.custom_minimum_size.x = 306
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		column.add_theme_constant_override("separation", 6)
 		row.add_child(column)
 		var heading := Label.new()
@@ -85,7 +90,7 @@ func _build() -> void:
 		column.add_child(heading)
 		var scroll := ScrollContainer.new()
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		scroll.custom_minimum_size = Vector2(0, mini(560, 74 * (branch.levels as Array).size() + 10))
+		fit_height(scroll, mini(560, 74 * (branch.levels as Array).size() + 10), 258)
 		column.add_child(scroll)
 		var list := VBoxContainer.new()
 		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -122,7 +127,7 @@ func _level_row(level: Dictionary) -> Control:
 	words.add_theme_constant_override("separation", 2)
 	line.add_child(words)
 	var all_text := (str(level.text) + " " + " ".join(level.details)).to_lower()
-	var icons := HBoxContainer.new()
+	var icons := HFlowContainer.new()
 	icons.add_theme_constant_override("separation", 4)
 	var resolver := TileResolver.shared()
 	var shown := {}

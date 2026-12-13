@@ -5,19 +5,33 @@ extends ModalCard
 
 const PAGES := [
 	["Basics", """[b]Your quest[/b]
-Descend through the Dungeons of Doom, find the Amulet of Yendor deep below, and bring it back up. Death is permanent — every run is a new life.
+Find the Amulet of Yendor in the Dungeons of Doom and bring it back up. Death is permanent. Take your time. The dungeon waits for you to act.
 
-[b]Moving[/b]
-Arrow keys, the number pad, or the classic [color=#e2b65f]h j k l y u b n[/color] keys step one square. Hold Shift to run. Left-click any square you have seen to walk there; NetHack plots the route.
+[b]Take a step[/b]
+Click a nearby square to move. Click farther away on a square you have seen to travel. Use the arrows or [color=#f1c579]h j k l y u b n[/color] for a single step. Walking into a hostile monster attacks it. You can swap places with a pet.
 
-[b]Fighting[/b]
-Walk into a monster to attack it. [color=#e2b65f]F[/color] plus a direction attacks even what you cannot see. Your pet fights beside you — swap places by walking into it.
+[b]Find an action[/b]
+Hover to inspect. Right-click a square for its actions. Drag the map to look around. Click your hero or Here for actions where you stand. Open Commands to browse by topic or search by name.
 
-[b]Doing things[/b]
-Right-click anything on the map for what you can do there. The bar at the bottom shows actions for the square you stand on. Press [color=#e2b65f]i[/color] for your pack, and the Commands button (or [color=#e2b65f]#[/color]) for every command.
+[b]Manage your pack[/b]
+Click Inventory or press [color=#f1c579]i[/color]. Drag gear to a highlighted slot, or click an item to see its actions. See Pack for stacking and shortcuts.
 
-[b]Waiting[/b]
-NetHack is turn-based: nothing moves until you act. Take your time."""],
+[b]Aim and cancel[/b]
+When a direction is needed, hover to preview it and click to choose. Right-click or press Esc to cancel."""],
+	["Pack", """[b]What can I do with this?[/b]
+Select an item to see its name and the actions your hero can try. Double-click to use the first action. Esc or a right-click cancels a drag. Right-click for a menu. Press [color=#f1c579]Ctrl+F[/color] to search the pack.
+
+[b]Wear, wield and remove[/b]
+Drag something onto the portrait or a highlighted slot. To put it away, drag it from its slot into your pack. Select a slot to see what fits. Changing several layers takes several turns.
+
+[b]Quick items[/b]
+Drag any item onto a quick slot, or select a plus and then choose an item. On the map, click the shortcut or use [color=#f1c579]F3–F7[/color]. Its label tells you what will happen. Right-click to inspect it. Right-click inside the pack to unpin. Drag shortcuts to rearrange them. Drag Throw, Zap or Fire onto the map to aim along a straight line or diagonal. Release off the line to cancel. Pinning and rearranging shortcuts cost no turns.
+
+[b]Move items[/b]
+On the map, drag a row from At your feet to Inventory or a quick slot. For one item, drag the Pick up button. In Inventory, drag from At your feet into the pack or a quick slot. Drop on gear to pick up and equip in separate actions. Drag back to the floor to drop. Open Pick up & drop to select multiple stacks. Set an amount with − and +, or type it in. Drag the selection across or use the buttons. Bags and chests work the same way. The Loot menu reopens the container with the classic choices.
+
+[b]Inventory letters[/b]
+Drag between pack items to swap letters. Hold near the top or bottom to scroll. A quick item stays with the object when its letter changes."""],
 	["Controls", """[b]Movement[/b]   arrows · numpad · h j k l y u b n · Shift to run · click to travel · [color=#e2b65f]_[/color] travel · [color=#e2b65f]<[/color] [color=#e2b65f]>[/color] stairs
 [b]Looking[/b]   hover to inspect · right-click for actions · [color=#e2b65f];[/color] look at · [color=#e2b65f]:[/color] look here · Tab map overview · Ctrl +/- or wheel to zoom
 [b]Items[/b]   [color=#e2b65f]i[/color] pack · [color=#e2b65f],[/color] pick up · [color=#e2b65f]d[/color] drop · [color=#e2b65f]e[/color] eat · [color=#e2b65f]q[/color] drink · [color=#e2b65f]r[/color] read · [color=#e2b65f]a[/color] apply · [color=#e2b65f]z[/color] zap · [color=#e2b65f]t[/color] throw · [color=#e2b65f]f[/color] fire
@@ -26,9 +40,18 @@ NetHack is turn-based: nothing moves until you act. Take your time."""],
 [b]Doors & the world[/b]   [color=#e2b65f]o[/color] open · [color=#e2b65f]c[/color] close · Ctrl+D kick · [color=#e2b65f]s[/color] search · [color=#e2b65f]#loot[/color] · [color=#e2b65f]#force[/color] · [color=#e2b65f]#untrap[/color]
 [b]Game[/b]   Esc menu · F2 message history · Ctrl+X character · [color=#e2b65f]S[/color] save and exit · [color=#e2b65f]?[/color] NetHack's own help
 
-Every classic NetHack key works exactly as in the original. Prompts accept the letters NetHack asks for, and Esc cancels."""],
-	["Reading the map", """[b]Light and memory[/b]
-Squares you can see right now are lit. Places you remember but cannot see fade to cold blue-gray — monsters there may have moved. Black is unexplored.
+[b]Controller[/b]
+Use the left stick to move in eight directions or the D-pad to move in four. Hold RT to run. A acts on your square. B cancels. LT opens quick items. X opens Inventory, Y opens Commands and Start pauses. Click the right stick to look. Back toggles the map. The bumpers zoom, or aim up and down during a direction prompt.
+
+Use the letters NetHack offers in a prompt. In a long item list, press [color=#f1c579]/[/color] to search. Down highlights a match. Enter chooses the highlighted item. Esc leaves the search or cancels the prompt. Commands or [color=#f1c579]F8[/color] opens the action list. Type [color=#f1c579]#[/color] to enter an extended command."""],
+	["Map", """[b]Look around[/b]
+Drag the dungeon to pan. The wheel and the minimap’s − and + buttons zoom the view. Click the level name or press Tab for an overview. Click Center hero or press Esc to return. Moving the camera costs no turns.
+
+[b]Choose how to move[/b]
+Click Walk on the action bar. Run keeps going in a direction until something stops you. Fight once attacks a nearby square and switches back to Walk. Press Esc to return to Walk at any time. Travel lets you pick a known landmark. Look and Map are here too.
+
+[b]Light and memory[/b]
+Squares you can see right now are lit. Places you remember but cannot see fade to cold blue-gray — monsters there may have moved. Black is unexplored. You can try one step into an adjacent dark square, even when blind. Hover to check the direction.
 
 [b]Rings under creatures[/b]
 [color=#5af08c]Green[/color] — your pet.  [color=#73b3ff]Blue[/color] — peaceful (attacking angers them, and sometimes your god).  No ring — assume hostile.
@@ -85,12 +108,12 @@ func setup(game_screen: GameScreen) -> void:
 	_tabs.add_child(_search)
 	var scroll := ScrollContainer.new()
 	_scroll = scroll
-	scroll.custom_minimum_size = Vector2(900, 560)
+	fit_height(scroll, 560, 230)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	body.add_child(scroll)
 	_manual = TextEdit.new()
 	_manual.editable = false
-	_manual.custom_minimum_size = Vector2(900, 560)
+	fit_height(_manual, 560, 274)
 	_manual.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_manual.add_theme_font_override("font", UiTheme.body_font())
 	_manual.add_theme_font_size_override("font_size", 18)
@@ -126,6 +149,7 @@ func setup(game_screen: GameScreen) -> void:
 	_text.add_theme_font_size_override("normal_font_size", 20)
 	_text.add_theme_font_size_override("bold_font_size", 20)
 	_text.add_theme_color_override("default_color", UiTheme.INK)
+	_text.add_theme_constant_override("line_separation", 3)
 	scroll.add_child(_text)
 	add_footer_button("Close  Esc", close, true)
 	_show(0)

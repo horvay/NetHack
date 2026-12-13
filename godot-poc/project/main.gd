@@ -192,7 +192,14 @@ func apply_fullscreen() -> void:
 		get_window().mode = mode
 
 
+## Match the first game prompt to the device used to start this hero.
+## Once playing, GamepadRouter also updates the HUD and live prompts.
 func _input(event: InputEvent) -> void:
+	if not is_instance_valid(game):
+		if GamepadRouter.is_pad_input(event):
+			GamepadRouter.active = true
+		elif (event is InputEventKey or event is InputEventMouseButton) and event.is_pressed():
+			GamepadRouter.active = false
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F11:
 		settings.fullscreen = not settings.fullscreen
 		settings.save()
@@ -216,6 +223,8 @@ func request_quit() -> void:
 	# A wish can't be put off: declining it would waste it.
 	var request := game.state.request
 	if str(request.get("kind", "")) == "line" and str(request.get("query", "")).to_lower().contains("wish"):
+		if game.dialogs.blocking_modal() != null:
+			return
 		var confirm := ConfirmDialog.new()
 		confirm.setup("Make your wish first?", "Saving now leaves the wish blank, and NetHack then picks a random object for you.", "Save and quit anyway", func() -> void:
 			_quit_after_save = true

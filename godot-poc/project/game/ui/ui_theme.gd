@@ -3,22 +3,25 @@ extends RefCounted
 ## The game's visual language: fonts, palette, panel styles and the Godot
 ## Theme every screen uses. One place to tune the look.
 
-const INK := Color("e9e1cf")
-const INK_DIM := Color("a39b8a")
-const INK_FAINT := Color("6d675d")
-const GOLD := Color("e2b65f")
-const GOLD_DIM := Color("8f7442")
-const PANEL := Color(0.055, 0.058, 0.078, 0.90)
-const PANEL_SOLID := Color("0f1016")
-const PANEL_RAISED := Color("181a23")
-const LINE := Color(0.89, 0.71, 0.37, 0.28)
-const HP := Color("d9463b")
+const INK := Color("f2ebdc")
+const INK_DIM := Color("b7c1c2")
+const INK_FAINT := Color("889699")
+const GOLD := Color("f1c579")
+const GOLD_DIM := Color("a68855")
+const PANEL := Color("101b23f5")
+const PANEL_SOLID := Color("101b23")
+const PANEL_RAISED := Color("1b2a33")
+const LINE := Color("475761")
+const TEAL := Color("80e2c7")
+const WELL := Color("0a131a")
+const BRASS := Color("a3804c")
+const HP := Color("de584d")
 const HP_LOW := Color("ff2e1f")
-const ENERGY := Color("4f8ef0")
+const ENERGY := Color("428ed2")
 const XP := Color("b07cf0")
 const GOOD := Color("6fd38a")
 const WARN := Color("f0b44c")
-const BAD := Color("ef5b4c")
+const BAD := Color("ff887b")
 const SHADOW := Color(0, 0, 0, 0.55)
 ## NetHack's 16 colours (CLR_BLACK..CLR_WHITE), tuned for dark panels.
 const NH_COLORS := [
@@ -50,15 +53,22 @@ static func heading_font() -> Font:
 	return _heading
 
 
+static func _spaced(family: String) -> Font:
+	var font := FontVariation.new()
+	font.base_font = load("res://assets/fonts/" + family + ".ttf")
+	font.spacing_glyph = 1
+	return font
+
+
 static func body_font() -> Font:
 	if _body == null:
-		_body = load("res://assets/fonts/AlegreyaSans-Medium.ttf")
+		_body = _spaced("AlegreyaSans-Medium")
 	return _body
 
 
 static func bold_font() -> Font:
 	if _body_bold == null:
-		_body_bold = load("res://assets/fonts/AlegreyaSans-Bold.ttf")
+		_body_bold = _spaced("AlegreyaSans-Bold")
 	return _body_bold
 
 
@@ -113,10 +123,10 @@ static func theme() -> Theme:
 	t.set_stylebox("panel", "PanelContainer", panel_style())
 	t.set_stylebox("panel", "Panel", panel_style())
 
-	var normal := button_style(Color("1a1c26"), Color(1, 1, 1, 0.08))
-	var hover := button_style(Color("262836"), Color(GOLD, 0.6))
-	var pressed := button_style(Color("2f2a1c"), GOLD)
-	var disabled := button_style(Color("14151b"), Color(1, 1, 1, 0.04))
+	var normal := button_style(PANEL_RAISED, Color("364750"))
+	var hover := button_style(Color("293e46"), Color(GOLD, 0.8))
+	var pressed := button_style(Color("384440"), GOLD)
+	var disabled := button_style(Color("111d24"), Color("24333c"))
 	var focus := button_style(Color(0, 0, 0, 0), GOLD)
 	focus.draw_center = false
 	for type in ["Button", "MenuButton", "OptionButton"]:
@@ -131,9 +141,17 @@ static func theme() -> Theme:
 		t.set_color("font_disabled_color", type, INK_FAINT)
 		t.set_color("font_focus_color", type, Color.WHITE)
 	t.set_constant("h_separation", "Button", 8)
+	t.set_stylebox("panel", "PopupMenu", panel_style(PANEL_SOLID, BRASS, 6, 1, 0))
+	t.set_stylebox("hover", "PopupMenu", hover)
+	t.set_color("font_color", "PopupMenu", INK)
+	t.set_color("font_hover_color", "PopupMenu", GOLD)
+	t.set_constant("v_separation", "PopupMenu", 13)
+	t.set_constant("h_separation", "PopupMenu", 10)
+	t.set_constant("icon_max_width", "PopupMenu", 24)
+	t.set_constant("outline_size", "PopupMenu", 0)
 
-	var field := button_style(Color("0b0c11"), Color(1, 1, 1, 0.12), 6)
-	var field_focus := button_style(Color("0b0c11"), GOLD, 6)
+	var field := button_style(WELL, Color(1, 1, 1, 0.12), 6)
+	var field_focus := button_style(WELL, GOLD, 6)
 	t.set_stylebox("normal", "LineEdit", field)
 	t.set_stylebox("focus", "LineEdit", field_focus)
 	t.set_color("font_color", "LineEdit", INK)
@@ -147,19 +165,24 @@ static func theme() -> Theme:
 	t.set_stylebox("background", "ProgressBar", bar_bg)
 
 	var scroll := StyleBoxFlat.new()
-	scroll.bg_color = Color(1, 1, 1, 0.04)
+	scroll.bg_color = Color(1, 1, 1, 0.06)
+	# A StyleBoxFlat has no intrinsic width. Leave a real thumb to grab,
+	# even when the only scroll input available is a mouse button.
+	scroll.content_margin_left = 6
+	scroll.content_margin_right = 6
 	scroll.set_corner_radius_all(4)
 	var grabber := StyleBoxFlat.new()
-	grabber.bg_color = Color(GOLD, 0.35)
+	grabber.bg_color = Color(GOLD, 0.56)
+	grabber.set_content_margin_all(6)
 	grabber.set_corner_radius_all(4)
 	var grabber_hover := grabber.duplicate()
-	grabber_hover.bg_color = Color(GOLD, 0.6)
+	grabber_hover.bg_color = Color(GOLD, 0.88)
 	t.set_stylebox("scroll", "VScrollBar", scroll)
 	t.set_stylebox("grabber", "VScrollBar", grabber)
 	t.set_stylebox("grabber_highlight", "VScrollBar", grabber_hover)
 	t.set_stylebox("grabber_pressed", "VScrollBar", grabber_hover)
 
-	var tooltip := panel_style(Color("0d0e14"), LINE, 6, 1, 10)
+	var tooltip := panel_style(WELL, LINE, 6, 1, 10)
 	t.set_stylebox("panel", "TooltipPanel", tooltip)
 	t.set_color("font_color", "TooltipLabel", INK)
 	t.set_font("font", "TooltipLabel", body_font())
@@ -171,12 +194,12 @@ static func theme() -> Theme:
 	t.set_color("font_color", "HeaderLabel", GOLD)
 
 	t.set_type_variation("CaptionLabel", "Label")
-	t.set_font_size("font_size", "CaptionLabel", 15)
+	t.set_font_size("font_size", "CaptionLabel", 16)
 	t.set_color("font_color", "CaptionLabel", INK_DIM)
 
 	t.set_type_variation("ChoiceButton", "Button")
-	t.set_stylebox("normal", "ChoiceButton", button_style(Color("15161e"), Color(1, 1, 1, 0.07), 8))
-	t.set_stylebox("hover", "ChoiceButton", button_style(Color("242030"), Color(GOLD, 0.7), 8))
+	t.set_stylebox("normal", "ChoiceButton", button_style(PANEL_RAISED, LINE, 8))
+	t.set_stylebox("hover", "ChoiceButton", button_style(Color("294043"), GOLD, 8))
 	t.set_font_size("font_size", "ChoiceButton", 19)
 	_theme = t
 	return t
@@ -185,3 +208,119 @@ static func theme() -> Theme:
 ## Small keycap badge text like "[i]".
 static func key_hint(key: String) -> String:
 	return key
+
+
+## The brass corners sit inside the frame, outside its content margins.
+static func frame(panel: PanelContainer, inset := 18, shadow := 24) -> void:
+	var style := panel_style(PANEL_SOLID, Color("856d48"), 8, 1, shadow)
+	style.set_content_margin_all(inset)
+	panel.add_theme_stylebox_override("panel", style)
+	if not panel.draw.is_connected(_trim.bind(panel)):
+		panel.draw.connect(_trim.bind(panel))
+
+
+static func _trim(panel: PanelContainer) -> void:
+	var extent := panel.size
+	for corner in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
+		var d: Vector2 = Vector2.ONE - corner * 2
+		var p: Vector2 = extent * corner + d * 5
+		var h := Vector2(d.x, 0)
+		var v := Vector2(0, d.y)
+		panel.draw_polyline(PackedVector2Array([p + h * 24, p + h * 6, p + v * 6, p + v * 24]), Color(BRASS, 0.9), 1.0, true)
+		panel.draw_colored_polygon(PackedVector2Array([p + d, p + h * 5 + v, p + h + v * 5]), GOLD)
+
+
+static func inset_style(margin := 10) -> StyleBoxFlat:
+	var box := panel_style(WELL, Color("32444d"), 6, 1, 0)
+	box.set_content_margin_all(margin)
+	return box
+
+
+static func accent_button(button: Button, color := GOLD) -> void:
+	button.add_theme_font_override("font", bold_font())
+	button.add_theme_stylebox_override("normal", button_style(PANEL_SOLID.lerp(color, 0.16), Color(color, 0.78)))
+	button.add_theme_stylebox_override("hover", button_style(PANEL_SOLID.lerp(color, 0.28), color))
+	button.add_theme_color_override("font_color", color.lightened(0.24))
+
+
+static func caption(text: String, color := INK_DIM, font_size := 16) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return label
+
+
+static func section(text: String) -> Label:
+	var label := caption(text, GOLD, 18)
+	label.add_theme_font_override("font", heading_font())
+	return label
+
+
+static func icon_button(button: Button, asset: String, width := 28) -> void:
+	button.icon = TileResolver.shared().texture(asset)
+	button.add_theme_constant_override("icon_max_width", width)
+	button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+
+## Keep the preview on the opposite side of the pointer from the footer
+## and within the screen, even for a long player-given name.
+class DragAnchor extends Control:
+	func _process(_delta: float) -> void:
+		var panel := get_child(0) as Control
+		var view := get_viewport_rect().size
+		var p := global_position
+		panel.position.x = 20 if p.x + panel.size.x + 24.0 < view.x else -panel.size.x - 20
+		panel.position.y = 16 if p.y < view.y * 0.67 else -panel.size.y - 22
+
+
+## A single, legible drag ghost for the pack, gear, floor and shortcuts.
+static func drag_preview(item: Dictionary, state: GameState, count := 1, title := "") -> Control:
+	var preview := PanelContainer.new()
+	preview.theme = theme()
+	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview.add_theme_stylebox_override("panel", panel_style(Color("162a33f5"), TEAL, 6, 1, 12))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	preview.add_child(row)
+	var art := TextureRect.new()
+	art.texture = ItemText.icon(item, state)
+	art.custom_minimum_size = Vector2(40, 40)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	row.add_child(art)
+	if title.is_empty():
+		title = ItemText.sentence(ItemText.short_name(item)) if count == 1 else "%d stacks" % count
+	var label := caption(title, INK, 18)
+	label.add_theme_font_override("font", bold_font())
+	if label.text.length() > 32:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.custom_minimum_size.x = 300
+	row.add_child(label)
+	var anchor := DragAnchor.new()
+	anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview.position = Vector2(14, 12)
+	anchor.add_child(preview)
+	return anchor
+
+
+## Escape player-supplied names and NetHack's literal bracketed choices
+## before adding any rich text markup. The query is already lower case.
+static func highlight_matches(line: String, needle: String, color := "#f2c14e") -> String:
+	if needle == "":
+		return line.replace("[", "[lb]")
+	var result := ""
+	var at := 0
+	var lower := line.to_lower()
+	while true:
+		var found := lower.find(needle, at)
+		if found < 0:
+			break
+		result += line.substr(at, found - at).replace("[", "[lb]")
+		result += "[bgcolor=%s][color=#14110c]%s[/color][/bgcolor]" % [color, line.substr(found, needle.length()).replace("[", "[lb]")]
+		at = found + needle.length()
+	return result + line.substr(at).replace("[", "[lb]")

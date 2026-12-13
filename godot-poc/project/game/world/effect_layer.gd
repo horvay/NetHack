@@ -37,6 +37,12 @@ func set_ambient(glows: Array[Dictionary]) -> void:
 	queue_redraw()
 
 
+## NetHack's beams, shields and clouds, then explosions. The cursor marker
+## and swallow frame between those ranges have separate renderers.
+static func is_flash(cmap: int) -> bool:
+	return (cmap >= 74 and cmap <= 86) or (cmap >= 96 and cmap <= 104)
+
+
 ## Called on every map change: NetHack draws zaps and explosions as map
 ## glyphs (cmap 74+), held on screen during delay_output.
 func sync_beams() -> void:
@@ -46,9 +52,7 @@ func sync_beams() -> void:
 		if cell == null or not cell.has("cmapIndex") or cell.get("cmapIndex") == null:
 			continue
 		var cmap := int(cell["cmapIndex"])
-		# 74-86 beams and shields, 96+ explosions; 87 is the cursor marker and
-		# 88-95 are the swallow frame (drawn by WorldView's engulf view).
-		if cmap >= 74 and cmap != 87 and not (cmap >= 88 and cmap <= 95):
+		if is_flash(cmap):
 			cells[i] = {"cmap": cmap, "color": int(cell.get("color", 7))}
 	for i in cells:
 		if not _beam_cells.has(i):
@@ -80,6 +84,10 @@ func _draw() -> void:
 		var center := Vector2(pos * TILE) + Vector2(16, 16)
 		var pulse := 0.5 + 0.5 * sin(_time * 2.0 + pos.x * 0.7 + pos.y)
 		match str(glow.kind):
+			"wall":
+				var warmth := pulse if Motion.enabled() else 0.5
+				_glow(center, 23.0, Color(1.0, 0.48, 0.10, 0.50 + warmth * 0.08))
+				_glow(center + Vector2(0, 13), 63.0, Color(1.0, 0.50, 0.13, 0.26 + warmth * 0.06))
 			"stairs":
 				_glow(center, 26.0 + pulse * 4.0, Color(1.0, 0.85, 0.5, 0.20 + pulse * 0.08))
 			"fountain":

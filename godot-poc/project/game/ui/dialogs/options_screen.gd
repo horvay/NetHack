@@ -78,7 +78,8 @@ func _parse() -> void:
 func _build() -> void:
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_scroll.custom_minimum_size = Vector2(0, 600)
+	_scroll.follow_focus = true
+	fit_height(_scroll, 600, 238)
 	body.add_child(_scroll)
 	var column := VBoxContainer.new()
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -116,7 +117,8 @@ func _build() -> void:
 func _option(opt: Dictionary) -> Control:
 	var row := HBoxContainer.new()
 	row.name = "Opt_%s" % str(opt.name)
-	row.custom_minimum_size = Vector2(450, 40)
+	row.custom_minimum_size = Vector2(420, 40)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_theme_constant_override("separation", 10)
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -126,6 +128,7 @@ func _option(opt: Dictionary) -> Control:
 	name.text = str(opt.name).replace("_", " ") + (("  (" + str(opt.note) + ")") if str(opt.note) != "" else "")
 	name.add_theme_font_size_override("font_size", 16)
 	name.add_theme_color_override("font_color", UiTheme.INK)
+	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	words.add_child(name)
 	if str(opt.help) != "":
 		var help := Label.new()

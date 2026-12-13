@@ -3,6 +3,7 @@ extends ModalCard
 ## "Are you sure?" for actions that can hurt the hero or end the run.
 
 var _on_yes: Callable
+var _previous: Control
 
 
 func setup(question: String, detail: String, yes_label: String, on_yes: Callable) -> void:
@@ -15,13 +16,36 @@ func setup(question: String, detail: String, yes_label: String, on_yes: Callable
 	set_title(question, detail)
 	# The safe answer has the focus: Enter (or pad A) on it cancels.
 	var cancel := add_footer_button("Cancel  Esc", close)
-	add_footer_button(yes_label, _yes, true)
+	UiTheme.accent_button(cancel, UiTheme.TEAL)
+	var proceed := add_footer_button(yes_label, _yes)
+	proceed.add_theme_color_override("font_color", UiTheme.BAD)
+	# A confirmation can sit over live controls, including a text prompt.
+	# Keep Tab and directional navigation within these two buttons.
+	for button: Button in [cancel, proceed]:
+		button.focus_next = button.get_path_to(proceed if button == cancel else cancel)
+		button.focus_previous = button.focus_next
+		button.focus_neighbor_left = button.get_path_to(cancel)
+		button.focus_neighbor_right = button.get_path_to(proceed)
+		button.focus_neighbor_top = ^"."
+		button.focus_neighbor_bottom = ^"."
 	set_meta("safe_focus", cancel)
 
 
 func _ready() -> void:
 	super._ready()
+	_previous = get_viewport().gui_get_focus_owner()
+	closed.connect(_release_focus)
 	GamepadRouter.focus_dialog.call_deferred(self)
+
+
+func _release_focus() -> void:
+	remove_from_group("blocking_modal")
+	# A caller may already have chosen a better place to return, such as
+	# the Resume button after cancelling deletion of a saved hero.
+	if get_viewport().gui_get_focus_owner() or not is_instance_valid(_previous):
+		return
+	if _previous.is_visible_in_tree() and not _previous.is_queued_for_deletion() and _previous.get_focus_mode_with_override() != Control.FOCUS_NONE:
+		_previous.grab_focus()
 
 
 func handle_key(event: InputEventKey) -> bool:
@@ -32,6 +56,7 @@ func handle_key(event: InputEventKey) -> bool:
 
 
 func _yes() -> void:
+	_previous = null
 	close()
 	_on_yes.call()
 

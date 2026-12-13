@@ -16,7 +16,7 @@ var _pulse := 0.0
 func _init(color := UiTheme.HP, prefix := "HP") -> void:
 	fill_color = color
 	label_prefix = prefix
-	custom_minimum_size = Vector2(220, 22)
+	custom_minimum_size = Vector2(242, 24)
 
 
 func set_values(new_value: float, new_max: float) -> void:
@@ -42,7 +42,7 @@ func _process(delta: float) -> void:
 	elif _ghost > _shown:
 		_ghost = maxf(_shown, _ghost - delta * 0.6)
 		changed = true
-	var low := target < 0.3
+	var low := target < 0.3 and label_prefix == "HP" and Motion.enabled()
 	if low:
 		_pulse += delta * 5.0
 		changed = true
@@ -65,13 +65,14 @@ func _draw() -> void:
 		var bar := Rect2(inner.position, Vector2(maxf(inner.size.x * fraction, 4.0), inner.size.y))
 		_draw_round(bar, color.darkened(0.25), radius - 1)
 		_draw_round(Rect2(bar.position, Vector2(bar.size.x, bar.size.y * 0.5)), color.lightened(0.08), radius - 1)
-	var text := "%s  %d / %d" % [label_prefix, int(value), int(max_value)]
 	var font := UiTheme.bold_font()
-	var font_size := 15
-	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
-	var at := Vector2((size.x - text_size.x) / 2.0, (size.y + font.get_ascent(font_size) - font.get_descent(font_size)) / 2.0)
-	draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 4, Color(0, 0, 0, 0.8))
-	draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color.WHITE)
+	var px := 16
+	var y := floorf((size.y + font.get_ascent(px) - font.get_descent(px)) / 2.0)
+	var value_text := "%d / %d" % [int(value), int(max_value)]
+	var value_x := size.x - font.get_string_size(value_text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x - 10.0
+	for pair in [[Vector2(10, y), "Health" if label_prefix == "HP" else "Power"], [Vector2(value_x, y), value_text]]:
+		draw_string_outline(font, pair[0], pair[1], HORIZONTAL_ALIGNMENT_LEFT, -1, px, 4, Color(0, 0, 0, 0.7))
+		draw_string(font, pair[0], pair[1], HORIZONTAL_ALIGNMENT_LEFT, -1, px, Color.WHITE)
 
 
 func _draw_round(rect: Rect2, color: Color, radius: int) -> void:

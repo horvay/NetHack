@@ -5,8 +5,8 @@ extends Node
 ## (stairs, pick up, open...), B cancels, X opens the pack, Y the command
 ## palette, Start the game menu, Back the map overview, bumpers zoom (or go
 ## up/down in a direction prompt), hold the right trigger to run, click the
-## right stick to look around. In dialogs the D-pad/stick move focus, A
-## presses, B backs out.
+## right stick to look around. The left trigger opens Quick items. In
+## dialogs the D-pad/stick move focus, A presses, B backs out.
 
 const DEADZONE := 0.5
 const REPEAT := 0.16
@@ -15,7 +15,8 @@ var screen: GameScreen
 var _stick := Vector2.ZERO
 var _repeat := 0.0
 var _run_held := false
-var _look_armed := true
+var _quick_held := false
+var _need_neutral := false
 static var active := false
 ## The player switched between the pad and the keyboard or mouse (hints
 ## follow whichever was used last).
@@ -31,12 +32,19 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey or event is InputEventMouseButton:
 		if active and event.is_pressed():
 			active = false
+			_need_neutral = _stick.length() >= DEADZONE
 			pad_mode_changed.emit(false)
 		return
 	if not (event is InputEventJoypadButton or event is InputEventJoypadMotion):
 		return
+	var dragging := get_viewport().gui_is_dragging()
+	if dragging and event is InputEventJoypadButton:
+		if event.pressed and event.button_index == JOY_BUTTON_B:
+			get_viewport().gui_cancel_drag()
+		get_viewport().set_input_as_handled()
+		return
 	# Stick noise alone doesn't count as picking the pad up.
-	if not active and (event is InputEventJoypadButton or absf((event as InputEventJoypadMotion).axis_value) > 0.5):
+	if not dragging and not active and is_pad_input(event):
 		active = true
 		pad_mode_changed.emit(true)
 	# Track the sticks and triggers always, so nothing is stale after a dialog.
@@ -49,6 +57,22 @@ func _input(event: InputEvent) -> void:
 				_stick.y = motion.axis_value
 			JOY_AXIS_TRIGGER_RIGHT:
 				_run_held = motion.axis_value > 0.5
+			JOY_AXIS_TRIGGER_LEFT:
+				if not _quick_held and motion.axis_value >= 0.65:
+					_quick_held = true
+					if not dragging and not screen.dialogs.owns_input() and screen.input_router.can_use_map_actions():
+						screen.input_router.open_ui("quick_items")
+				elif motion.axis_value < 0.35:
+					_quick_held = false
+				get_viewport().set_input_as_handled()
+				return
+		if _stick.length() < DEADZONE:
+			_need_neutral = false
+		elif dragging or screen.dialogs.owns_input():
+			_need_neutral = true
+	if dragging:
+		get_viewport().set_input_as_handled()
+		return
 	if screen.dialogs.owns_input():
 		_dialog_input(event)
 		return
@@ -58,11 +82,21 @@ func _input(event: InputEvent) -> void:
 	if not button.pressed:
 		return
 	get_viewport().set_input_as_handled()
+	if screen.input_router.manual_count >= 0:
+		if button.button_index == JOY_BUTTON_B:
+			screen.input_router.finish_count(char(27))
+		return
+	if button.button_index in [JOY_BUTTON_X, JOY_BUTTON_Y, JOY_BUTTON_START, JOY_BUTTON_RIGHT_STICK] \
+			and not screen.input_router.can_use_map_actions():
+		return
 	# Only buttons that act in the world stop a running action (looking at
 	# the pack, the palette or the map doesn't).
 	# (Steps, A and R3 cancel inside, once they know they send something.)
 	if button.button_index == JOY_BUTTON_B:
 		screen.input_router.cancel_automation()
+		_need_neutral = _stick.length() >= DEADZONE
+		if screen.state.is_waiting_for_command() and screen.input_router.back_to_hero():
+			return
 	match button.button_index:
 		JOY_BUTTON_DPAD_UP: _step(Vector2i(0, -1))
 		JOY_BUTTON_DPAD_DOWN: _step(Vector2i(0, 1))
@@ -80,18 +114,22 @@ func _input(event: InputEvent) -> void:
 		JOY_BUTTON_BACK: screen.world.toggle_overview()
 		JOY_BUTTON_LEFT_SHOULDER:
 			if screen.state.request.get("kind") == "direction":
-				screen.send_keys("<")
+				screen.input_router.answer_direction("<")
 			else:
 				screen.world.zoom_out()
 		JOY_BUTTON_RIGHT_SHOULDER:
 			if screen.state.request.get("kind") == "direction":
-				screen.send_keys(">")
+				screen.input_router.answer_direction(">")
 			else:
 				screen.world.zoom_in()
 
 
 func _process(delta: float) -> void:
-	if _stick.length() < DEADZONE or screen.dialogs.owns_input():
+	# Deflecting a stick to navigate a dialog or aim is one gesture.
+	# Only a fresh tilt may start walking when the command prompt returns.
+	if (screen.dialogs.owns_input() or get_viewport().gui_is_dragging()) and _stick.length() >= DEADZONE:
+		_need_neutral = true
+	if _need_neutral or _stick.length() < DEADZONE or screen.dialogs.owns_input():
 		_repeat = 0.0
 		return
 	_repeat -= delta
@@ -106,6 +144,8 @@ func _process(delta: float) -> void:
 
 
 func _step(dir: Vector2i) -> void:
+	if screen.input_router.manual_count >= 0:
+		return
 	var key := screen.state.direction_key(dir)
 	if key == "":
 		return
@@ -118,9 +158,22 @@ func _step(dir: Vector2i) -> void:
 	if kind == "command" and _run_held:
 		# Run: shifted direction, or the G prefix when digits are directions.
 		screen.send_keys(("G" + key) if screen.state.number_pad else key.to_upper())
-		_stick = Vector2.ZERO
-	elif kind == "command" or kind == "direction" or kind == "map_target":
+		_need_neutral = _stick.length() >= DEADZONE
+	elif kind == "direction":
+		screen.input_router.answer_direction(key)
+		_need_neutral = _stick.length() >= DEADZONE
+	elif kind == "command" or kind == "map_target":
 		screen.send_keys(key)
+
+
+static func is_pad_input(event: InputEvent) -> bool:
+	if event is InputEventJoypadButton:
+		return event.pressed
+	if event is InputEventJoypadMotion:
+		if event.axis in [JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
+			return event.axis_value > DEADZONE
+		return absf(event.axis_value) > DEADZONE
+	return false
 
 
 ## A hint for the player's current device: keyboard text, or the pad's.
@@ -136,10 +189,11 @@ func _primary() -> void:
 		screen.send_keys(" ")
 		return
 	if kind == "map_target":
+		_need_neutral = _stick.length() >= DEADZONE
 		screen.send_keys(".")
 		return
 	if kind == "direction":
-		screen.send_keys(".")
+		screen.input_router.answer_direction(".")
 		return
 	if not screen.state.is_waiting_for_command():
 		return
@@ -160,12 +214,15 @@ func _dialog_input(event: InputEvent) -> void:
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused == null or not dialog.is_ancestor_of(focused):
 		focus_dialog(dialog)
+	if dialog is QuickItemMenu and event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_X:
+		dialog.inspect()
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_B:
 		var escape := InputEventKey.new()
 		escape.keycode = KEY_ESCAPE
 		escape.pressed = true
-		if dialog.has_method("handle_key"):
-			dialog.handle_key(escape)
+		DialogHost.route_key(dialog, escape)
 		get_viewport().set_input_as_handled()
 
 
@@ -176,6 +233,8 @@ static func focus_dialog(target) -> void:
 	if not is_instance_valid(target) or not (target is Control) or not (target as Control).is_inside_tree():
 		return
 	var dialog := target as Control
+	if dialog.is_queued_for_deletion() or not dialog.is_visible_in_tree() or dialog.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED:
+		return
 	var owner := dialog.get_viewport().gui_get_focus_owner()
 	if owner and dialog.is_ancestor_of(owner):
 		return

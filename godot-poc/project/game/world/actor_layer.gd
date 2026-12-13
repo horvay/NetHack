@@ -174,7 +174,11 @@ func _apply_look(entry: Dictionary, asset: String, map_cell: Dictionary) -> void
 	var flags := int(map_cell.get("glyphFlags", 0))
 	var ring: Sprite2D = entry.ring
 	var attitude := str((map_cell.get("creaturePublic", {}) as Dictionary).get("attitude", "")) if map_cell.get("creaturePublic") is Dictionary else ""
-	if flags & 0x10:
+	if str(map_cell.get("actorId", "")) == "hero":
+		ring.visible = true
+		ring.texture = _ring_texture
+		ring.modulate = UiTheme.GOLD
+	elif flags & 0x10:
 		ring.visible = true
 		ring.texture = _pet_ring_texture
 		ring.modulate = PET_RING

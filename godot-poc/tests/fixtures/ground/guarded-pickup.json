@@ -1,0 +1,17 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "ground/guarded-pickup",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 3,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "terrain": [{ "at": "east", "type": "floor" }]
+  },
+  "ground": [{ "at": "hero", "object": { "typeId": "DAGGER" } }],
+  "monsters": [{ "typeId": "LICHEN", "at": "east", "attitude": "hostile", "asleep": true }],
+  "inventory": [{ "typeId": "FOOD_RATION" }],
+  "expectedPublicFacts": { "groundRows": ["a dagger"], "monsterRows": ["hostile lichen"] }
+}

@@ -123,14 +123,15 @@ func _build() -> void:
 		for entry in group.entries:
 			grid.add_child(_card(entry))
 		rows += ceili((group.entries as Array).size() / 4.0) * 2
-	scroll.custom_minimum_size = Vector2(0, clampi(rows * 40 + 10, 120, 620))
+	fit_height(scroll, clampi(rows * 40 + 10, 120, 620))
 
 
 func _card(entry: Dictionary) -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "Beast_%s" % str(entry.monster).replace(" ", "_")
 	panel.set_meta("entry", entry)
-	panel.custom_minimum_size = Vector2(250, 72)
+	panel.custom_minimum_size = Vector2(222, 72)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var gone := kind == "genocided"
 	var style := UiTheme.panel_style(Color(1, 1, 1, 0.04), Color(UiTheme.BAD, 0.5) if gone else Color(1, 1, 1, 0.1), 10, 1, 0)
 	style.content_margin_left = 8

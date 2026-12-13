@@ -93,6 +93,8 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 	else:
 		for entry in items:
 			_add_entry(entry)
+	scroll.follow_focus = true
+	fit_height(scroll, scroll.custom_minimum_size.y, 290 if search else 244)
 	match how:
 		PICK_NONE:
 			add_footer_button("Close  Esc", _cancel, true)
@@ -245,11 +247,12 @@ var _arrowed := false
 
 
 func handle_key(event: InputEventKey) -> bool:
-	if search and search.has_focus():
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is LineEdit and is_ancestor_of(focused):
 		if event.keycode == KEY_ESCAPE:
-			search.release_focus()
+			focused.release_focus()
 			return true
-		if event.keycode == KEY_ENTER and how == PICK_ANY:
+		if focused == search and event.keycode == KEY_ENTER and how == PICK_ANY:
 			_confirm()
 			return true
 		return false
@@ -259,7 +262,6 @@ func handle_key(event: InputEventKey) -> bool:
 	# Enter on a highlighted row picks it (PICK_ONE). In a multi-pick menu
 	# Enter always confirms, as in tty; Space toggles the row the player
 	# arrowed onto (before any arrow, Space confirms as in tty).
-	var focused := get_viewport().gui_get_focus_owner()
 	var on_row := focused is ItemRow and rows.has(focused)
 	if on_row and ((how == PICK_ONE and event.keycode in [KEY_ENTER, KEY_KP_ENTER]) or (how == PICK_ANY and _arrowed and event.keycode == KEY_SPACE)):
 		_on_row_pressed(focused as ItemRow)

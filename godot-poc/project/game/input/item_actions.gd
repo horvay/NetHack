@@ -46,7 +46,7 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 			# alternate) or a cancellable throw come first, putting away last.
 			var has_alternate := state != null and state.inventory.any(func(i: Dictionary) -> bool: return int(i.get("wornMask", 0)) & 0x400)
 			if has_alternate:
-				add.call("swap", "Swap with alternate weapon", "x")
+				add.call("swap", "Swap weapons", "x")
 			add.call("throw", "Throw…", "t" + sel)
 			add.call("unwield", "Put away (bare hands)", "w-")
 		elif cls in ["ring", "amulet"] or text.contains("blindfold") or text.contains("lenses") or text.contains("towel"):
@@ -56,6 +56,8 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 	# What the item does, equipped or not.
 	match cls:
 		"weapon":
+			if not worn and prefers_quiver(item):
+				add.call("quiver", "Ready in quiver", "Q" + sel)
 			add.call("wield", "Wield", "w" + sel)
 			if _is_missile(text):
 				add.call("quiver", "Ready in quiver", "Q" + sel)
@@ -86,13 +88,13 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 			if _is_rubbable(text):
 				add.call("rub", "Rub", "#rub\n" + sel, "caution" if text.contains("stone") else "")
 		"gem":
-			add.call("quiver", "Ready in quiver (sling ammo)", "Q" + sel)
+			add.call("quiver", "Ready as sling ammo", "Q" + sel)
 			add.call("throw", "Throw…", "t" + sel)
 			if _is_rubbable(text):
 				add.call("rub", "Rub", "#rub\n" + sel, "caution")
 		"coin":
 			add.call("flip", "Flip a coin", "a" + sel)
-	if has.call("apply") and not actions.any(func(a: Dictionary) -> bool: return a.id == "apply"):
+	if cls not in ["wand", "coin"] and has.call("apply") and not actions.any(func(a: Dictionary) -> bool: return a.id == "apply"):
 		add.call("apply", _apply_label(text), "a" + sel)
 	if (has.call("read") or text.contains("t-shirt") or text.contains("hawaiian shirt") or text.contains("apron")) and not actions.any(func(a: Dictionary) -> bool: return a.id in ["read", "study"]):
 		add.call("read", "Read", "r" + sel)
@@ -132,6 +134,12 @@ static func primary(item: Dictionary, state: GameState) -> Dictionary:
 	return actions[0] if not actions.is_empty() else {}
 
 
+static func prefers_quiver(item: Dictionary) -> bool:
+	if "quiver" in item.get("equipmentSlots", []):
+		return true
+	return RegEx.create_from_string("(?i)\\b(arrows?|bolts?|darts?|shuriken|throwing stars?|boomerangs?|ya|rocks?|flint stones?)\\b").search(ItemText.display_name(item)) != null
+
+
 static func _is_missile(text: String) -> bool:
 	for word in ["arrow", "dart", "dagger", "knife", "shuriken", "spear", "javelin", "bolt", "rock", "boomerang", "pebble"]:
 		if text.contains(word):
@@ -163,7 +171,7 @@ static func _apply_label(text: String) -> String:
 		["bag", "Open"], ["sack", "Open"], ["box", "Open"], ["chest", "Open"], ["key", "Unlock / lock"],
 		["lock pick", "Pick a lock"], ["credit card", "Pick a lock"], ["tinning kit", "Tin a corpse"],
 		["whistle", "Blow"], ["stethoscope", "Listen"], ["mirror", "Look into"], ["candle", "Light / snuff"],
-		["lamp", "Light / snuff"], ["lantern", "Light / snuff"], ["camera", "Take a photo"], ["towel", "Wipe yourself"],
+		["lamp", "Snuff out" if text.contains("(lit)") else "Light"], ["lantern", "Snuff out" if text.contains("(lit)") else "Light"], ["camera", "Take a photo"], ["towel", "Wipe yourself"],
 		["crystal ball", "Peer into"], ["magic marker", "Write with"], ["figurine", "Set down"], ["unicorn horn", "Use the horn"],
 		["horn", "Play"], ["flute", "Play"], ["harp", "Play"], ["drum", "Play"], ["bugle", "Play"], ["bear trap", "Set the trap"],
 		["land mine", "Set the trap"], ["pick-axe", "Dig"], ["mattock", "Dig"], ["saddle", "Saddle a steed"], ["leash", "Leash a pet"],

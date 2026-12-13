@@ -32,7 +32,11 @@ func run() -> void:
 	# Mouse players: Run mode rushes toward a click; Rest waits N turns.
 	var bar := game.hud.action_bar
 	await click_control(bar.mode_button)
-	expect(game.input_router.move_mode == "run", "the mode button switches to Run")
+	if not expect(game.dialogs.active is MovementMenu and game.input_router.move_mode == "walk", "the menu does not switch modes by itself"):
+		return
+	await screenshot("movement-menu")
+	await click_control(game.dialogs.active.buttons.run)
+	expect(game.input_router.move_mode == "run", "the Run choice switches to Run")
 	await screenshot("run-mode", 0.3)
 	var hero := game.state.map.hero
 	var target := Vector2i(-1, -1)
@@ -49,8 +53,8 @@ func run() -> void:
 		note("ran %s -> %s" % [hero, game.state.map.hero])
 		expect(game.state.map.hero.x < hero.x - 1, "the hero ran more than one step west")
 	await click_control(bar.mode_button)
-	await click_control(bar.mode_button)
-	expect(game.input_router.move_mode == "walk", "the mode cycles back to Walk")
+	await click_control(game.dialogs.active.buttons.walk)
+	expect(game.input_router.move_mode == "walk", "choose Walk without cycling through Fight")
 	bar.rest_count.value = 5
 	var turn := game.state.status.turn()
 	mark()
@@ -123,4 +127,3 @@ func run() -> void:
 	var card_text := " ".join(game.hud.inspector.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text))
 	expect(card_text.contains("a bag") and not card_text.contains("holding"), "the hover card says a bag (%s)" % card_text)
 	await screenshot("pile", 0.4)
-

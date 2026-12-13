@@ -25,7 +25,8 @@ The NetHack rules engine stays authoritative and unmodified in behavior. Every o
 - **Three input styles, all complete:** keyboard, mouse (click to move or attack, hover for tooltips, right-click for actions), and controller.
 - **Classic keys are sacred.** Every NetHack keyboard command and flow works exactly as in classic NetHack (project rule in `../AGENTS.md`). Modern controls are layered on top; they never replace a key.
 - **No dead ends.** Every prompt states what it wants and how to back out. Direction prompts show targets on the map. Text prompts offer suggestions where the game allows.
-- **Modern RPG layouts:** inventory grid with item cards, equipment paper doll, searchable command palette, readable character sheet, clear feedback when something happens to the hero.
+- **One place for items.** Inventory brings the pack, equipment, the floor, five quick slots and item actions into one view. Drag targets light up while held. Offer an explicit button path for players using a keyboard, controller or clicks. Only send a command when the user commits to a game action.
+- **Direct map controls.** Keep the dock stable as context changes. Show nearby actions above it, preview the result of a drag or aimed direction, and leave a way to cancel. Commands and the field guide remain available without learning a command letter.
 - **No spoilers.** The UI shows only what the player character knows, the same policy as `docs/ui-protocol-v2.md`.
 
 ## Architecture
@@ -72,7 +73,8 @@ Known hazards:
 - Play: `godot-poc/play.sh` (`--rebuild` to rebuild the engine libraries).
 - Test: `godot-poc/tests/run.sh [scenario ...]`, then open every screenshot in `test-output/`. Scenarios that need a staged game (containers, shops) use the fixture core: build it once with `extension/build.sh --fixtures`.
 - Exported builds: the playground is copied on first run from a `playground/` folder next to the executable into `user://playground` (saves and scores stay per user); `recover` is looked up in the source tree's `util/`, next to the executable, or in `bin/`. No export preset exists yet.
-- Diagnostics: Settings > Diagnostics log writes every bridge event and sent line to `user://diagnostics/<start time>.jsonl`.
+- The [player guide](README.md) covers the controls and [interface QA](docs/modern-interface-qa.md) records the rendered checks.
+- Diagnostics: Settings > Advanced > Diagnostics log for bug reports writes every bridge event and sent line to `user://diagnostics/<start time>.jsonl`.
 - Frame times measured under the test Xvfb are capped near 15 fps by the software display path (an empty scene costs the same); judge performance on a real display.
 
 ## Layout
@@ -89,9 +91,10 @@ godot-poc/
   project/game/state/       GameState: the only place bridge events are interpreted (map, status, log, requests)
   project/game/world/       WorldView: procedural terrain, liquids, actors, fog shader, effects, camera
   project/game/ui/          HUD, dialogs, screens; UiTheme is the one source of fonts, colors, styles
-  project/game/input/       InputRouter (keys, mouse), GamepadRouter, CellActions, ItemActions, CommandCatalog
+  project/game/input/       InputRouter (keys, mouse), GamepadRouter, CellActions, ItemActions, QuickItems, CommandCatalog
   project/game/audio/       SoundBank (synthesized effects + NetHack's CC clips), AudioDirector, MusicDirector (App-owned)
   project/assets/           tiles (tools/sync_tiles.py), sounds (tools/sync_sounds.py), fonts (OFL), manual.txt (tools/clean_guidebook.py)
+  project/assets/scenery/   three opaque backgrounds (tools/art/scenery.md records the selections)
   project/assets/music/     MiniMax Music 3 MP3s + music.json (tools/music: tracks.py captions, generate.py on the B70, post.py checks and encodes)
   docs/bridge-protocol.md   the bridge's full event and input reference
   project/tests/scenarios/  deep-path scenarios, one file each, base class tests/support/scenario.gd
@@ -125,6 +128,7 @@ Every test enters as high as possible and reaches as low as possible: launch the
 | 7 Review rounds 2–5 | 33 + 17 + 15 + 15 findings (`docs/review-round-2.md` to `-5.md`) | done: `equipment_swaps`, `locked_door`, `life_saving`, `wish_close`, `crash_recovery` plus extended scenarios |
 | 8 Review rounds 6–13 | `docs/review-round-6.md` to `-13.md`; round 13: 0 high, 1 medium, 9 low | done: `inventory_places`, `danger_alerts`, `partial_pickup`, `gray_stones`, `loot_redirect`, `ring_finger`, `container_cases`, `doorways`, `status_onset`, `item_appearances` plus extended scenarios |
 | 9 Art audit | Every tile reviewed by eye (`asset-generation/outputs/audit-2026-10-17/`); flagged ones regenerated on the B70 with `tools/art/regen_audit.py`, picked by eye and checked on the map (`art_gallery`) | in progress: doors, gray stone, 103 high-severity tiles, appearance art (potions, rings, wands, amulets, colour spellbooks) and most status badges installed; texture spellbooks, sticker monsters (E), wrong-class objects (F), medium and low generating |
+| 10 Modern controls | A shared pack and equipment view, drag to equip, pick up, pin or aim, stack quantities, map gestures, responsive HUD, hero selection and illustrated menus | Done. See the [player guide](README.md) and [rendered scenarios](docs/modern-interface-qa.md) |
 
 The parity checklist is the feature set of the removed Electron app's `src/ux` and `src/shared` (`git show 5bf4f2829:electron-poc/src/ux`). Track each feature's Godot status here as it lands.
 
@@ -261,3 +265,13 @@ The parity checklist is the feature set of the removed Electron app's `src/ux` a
   - Stingers are the first 4.5–9 s of a 30 s generation (level up 4.5, artifact 5, prayer and branch 6, death 7, ascension 9), faded out.
   - To drop a take by ear: Settings → Audio shows the take playing ("Now playing"; the terminal logs `Music: <track> (<stem>)` too), and "Reject this take" (repo checkout only) adds its stem to `asset-generation/outputs/music/rejected.txt` and plays another. Or add a stem (e.g. `mines-calm-t2-s9104`) by hand. Then run `post.py`, then `generate.py --replace` for new ones. `music.json` maps each MP3 to its stem (`sources`). 83 takes, 95 MB of MP3 (round 2).
 - **2026-10-24** Greg dropped the Electron front end. Its live pieces moved out of `electron-poc/`: the bridge to `extension/bridge/`, the shared tileset to `../assets/tiles/`, fixture scenarios to `tests/fixtures/`, the UI protocol spec to `docs/ui-protocol-v2.md`; the rest was deleted (last full tree: `5bf4f2829`). Identifiers such as `NH_ELECTRON_TEST_FIXTURES`, `NH_ELECTRON_CHOSEN_SEED` and the `nethack-electron-ui/v2` protocol string keep their names.
+
+- **2026-12-13** The hero card, `i` and the worn-item keys lead to one inventory workspace. The worn-item keys open it at Main hand. Uppercase `I` keeps NetHack's inventory menus. Quick slots F3–F7 and LT remember real object IDs per saved hero. Pinning, browsing, changing the camera and invalid drags never consume a turn. Aim previews use only explored squares. A drop from the ground onto equipment performs a real pickup and rechecks the object, the hero and nearby threats before starting a second action.
+- **2026-12-13** Quantities in the container view use the same split, move and rollback function as NetHack's loot menu. A snapshot advertises `supportsItemCounts`. The classic Loot menu stays available, including for older cores. Ground quantities use the engine's pickup and drop menus.
+- **2026-12-13** Use illustrated scenery for the title, hero selection and run summary and a quieter cavern behind unexplored space. The large figure uses the existing painting at 704 px. The dungeon still uses the matching pixel sprite. See [scenery and hero art](tools/art/scenery.md).
+- **2026-12-13** A Walk click into an unexplored adjacent square sends one direction. Its hover reveals only the direction. Distant travel and quick-item aiming need explored squares. The hero stays legible against the dim room while blind. Condition notices make room for both the character and the map. An urgent warning stays compact above a prompt or open inventory.
+- **2026-12-13** Long item questions keep NetHack's selectors. Use the search field or `/` to filter. Down or Enter in the field moves focus to the first match. Esc clears the search and returns to the question. The original keys, List choices and Show everything remain available.
+- **2026-12-13** Choosing a replacement from a slot and dragging it to that slot both leave Inventory open with the changed slot selected. Take off leaves the empty slot in view. Dragging gear into the pack selects the returned item. Using a consumable takes you back to the map. A closing question stops accepting mouse and focus events before it fades.
+- **2026-12-13** A direct pickup in Inventory selects the arriving object, clearing a filter only when necessary. If it merges and loses its identity, leave the selection alone. Down and Enter in pack search focus and select the first match. The controller's A button goes straight from a slot to its choices so moving across the pack cannot change the selection. B returns to the slot.
+- **2026-12-13** Replaying NetHack’s animation frames draws airborne objects and the game’s effect symbols over the settled map. Redrawing terrain when visibility changes does not create flying tiles.
+- **2026-12-13** The dialog host assigns initial focus to Commands and text prompts only while they are active. A confirmation keeps Tab and directional navigation on its choices. Cancel returns to the previous control when available, including a partly entered wish. Repeated close requests during a wish share one confirmation.

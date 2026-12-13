@@ -955,6 +955,9 @@ Fields:
 - `sessionId`: yours, or `"container-<o_id>"`.
 - `container{publicId:"container-<o_id>", displayName:<base type name>, objectId}`.
 - `items[]`: the ground-pile item schema (§3.11).
+- `supportsItemCounts` is true when `container.transfer` accepts an amount
+  for each stack (§4.5). With an older core that omits this field, use
+  whole stacks or the classic loot menu.
 - `transactionId`?
 
 When it is emitted:
@@ -1280,11 +1283,22 @@ similar cases are refused, so use the normal NetHack keys for those.
 {"type":"container-snapshot","command":{"protocol":"nethack-electron-ui/v2","commandType":"container.snapshot","commandId":"cmd-cs-1","transactionId":"tx-cs-1","payload":{"sessionId":"sess-1","containerId":123}}}
 ```
 
-Container transfer:
+The payload for `container.transfer` describes one operation.
 
 - `direction`: `container-to-inventory` or `inventory-to-container`.
 - `transferId` and `sessionId` are required.
 - `containerId` and `itemId` must be non-zero.
+- Each stack may appear only once. An optional `itemCounts` array gives one
+  positive integer per stack in order, starting with `itemId` and continuing
+  through `moreItemIds`. Omitting it moves whole stacks. For example,
+  `"itemId":456,"moreItemIds":[789],"itemCounts":[2,1]` moves two items from
+  stack 456 and one from stack 789. Only send counts if the current snapshot
+  reports `supportsItemCounts`. Older cores can ignore unrecognized fields.
+- Malformed arrays, duplicate ids and mismatched lengths reject the command
+  before execution. An amount larger than the current quantity refuses that
+  stack. NetHack checks lifting for the chosen amount and uses the loot
+  menu's split, move and rollback logic. Read the refreshed snapshots after
+  each transfer because stacks may split or merge under a different id.
 - `moreItemIds` (optional, since 2026-10-18): up to 256 further item ids,
   moved the same way by the same command, as NetHack's own loot menu moves
   several. More than 256 rejects the whole command.
@@ -1292,9 +1306,9 @@ Container transfer:
     "Continue?", a full pack…) are skipped. When some moved, the result is
     `confirmed` with a reason like `"2 of 3 moved; <why>"`; `itemId` in the
     result is the first id only.
-  - Time: one turn whenever NetHack was asked to move anything, even if it
-    said no ("You cannot fit the large box into the sack."), as `menu_loot`
-    spends one. Nothing attempted: no time.
+  - A batch costs one action whenever NetHack attempts a move, even if the
+    move fails, just as it does in `menu_loot`. Burden and speed can change
+    how many turns elapse. If nothing is attempted, no time passes.
   - A -1 from NetHack (a bag of holding blown up by what went in) stops the
     rest. The container is then gone: the reason ends in "the container is
     gone" and no contents snapshot follows.

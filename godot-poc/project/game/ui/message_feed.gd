@@ -20,13 +20,16 @@ func setup(game_state: GameState) -> void:
 	anchor_top = 1.0
 	anchor_bottom = 1.0
 	offset_left = 22
-	offset_right = 22 + 760
-	offset_bottom = -92
-	offset_top = -92 - 230
+	offset_bottom = -127
+	offset_top = -127 - 211
+	grow_vertical = Control.GROW_DIRECTION_BEGIN
+	anchor_right = 0.46
+	offset_right = -18
 	alignment = BoxContainer.ALIGNMENT_END
 	add_theme_constant_override("separation", 2)
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	state.message_added.connect(_on_message)
+	ready.connect(func() -> void: get_viewport().size_changed.connect(_render.bind(false)))
 	tooltip_text = "Wheel: earlier messages  ·  Click: the full history  (F2)"
 
 
@@ -80,9 +83,13 @@ var back := 0
 const BACK_LIMIT := 100
 
 
+func _capacity() -> int:
+	return 3 if is_inside_tree() and get_viewport_rect().size.y < 800 else VISIBLE
+
+
 func scroll_back(step: int) -> void:
 	var available := _groups(state.messages.recent(BACK_LIMIT)).size()
-	back = clampi(back + step, 0, maxi(0, available - VISIBLE))
+	back = clampi(back + step, 0, maxi(0, available - _capacity()))
 	_idle = 0.0
 	_render(false)
 
@@ -107,7 +114,7 @@ static func _groups(entries: Array[Dictionary]) -> Array:
 func _render(animate: bool) -> void:
 	var groups := _groups(state.messages.recent(BACK_LIMIT if back > 0 else VISIBLE * 4))
 	var last := groups.size() - back
-	var shown := groups.slice(maxi(0, last - VISIBLE), last)
+	var shown := groups.slice(maxi(0, last - _capacity()), last)
 	# A repeat of the newest line only bumps its count (no new slide-in).
 	var repeat: bool = animate and not _lines.is_empty() and not shown.is_empty() and is_instance_valid(_lines[-1]) \
 		and _lines[-1].get_meta("base", "") == str(shown[-1][0].text) and int(shown[-1][1]) > int(_lines[-1].get_meta("count", 1))
@@ -142,6 +149,8 @@ func _render(animate: bool) -> void:
 		_back_hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 		_back_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(_back_hint)
+	if is_instance_valid(_notice):
+		move_child(_notice, -1)
 	_restyle()
 
 
@@ -154,7 +163,7 @@ func _make_label(entry: Dictionary, count: int) -> Label:
 	label.set_meta("count", count)
 	label.text = entry.text if count == 1 else "%s  ×%d" % [entry.text, count]
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.custom_minimum_size = Vector2(740, 0)
+	label.custom_minimum_size = Vector2(100, 0)
 	label.add_theme_font_size_override("font_size", 19)
 	label.add_theme_constant_override("outline_size", 6)
 	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
@@ -199,9 +208,20 @@ func _process(delta: float) -> void:
 	modulate.a = lerpf(modulate.a, target, minf(1.0, delta * 2.0))
 
 
-## A transient UI hint (not a game message, never logged).
+var _notice: Label
+
+
+## A transient UI hint (not a game message, never logged). The most
+## recent one replaces its predecessor so it cannot bury the game log.
 func flash_notice(text: String) -> void:
+	if is_instance_valid(_notice):
+		remove_child(_notice)
+		_notice.queue_free()
 	var label := Label.new()
+	_notice = label
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.max_lines_visible = 3
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	label.text = text
 	label.add_theme_font_override("font", UiTheme.italic_font())
 	label.add_theme_font_size_override("font_size", 18)

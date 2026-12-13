@@ -26,7 +26,7 @@ func run() -> void:
 	await get_tree().create_timer(0.3).timeout
 	# As a player does it: click the Body armor slot, then the leather armor.
 	var body_slot: Button = null
-	for node in screen._left.get_children():
+	for node in screen.gear.buttons.values():
 		if str(node.get_meta("slot", "")) == "armor.body" and not node.is_queued_for_deletion():
 			body_slot = node
 	await click_control(body_slot)
@@ -55,19 +55,20 @@ func run() -> void:
 	expect(_worn("leather armor"), "the leather armor is worn")
 	expect(not _worn("splint mail"), "the splint mail came off")
 	expect(_worn("cloak"), "the cloak went back on")
-	game.input_router.open_ui("equipment")
+	if not expect(game.dialogs.active == screen and screen.selected_slot == "armor.body", "the original body slot stays selected through the change"):
+		return
 	await get_tree().create_timer(0.4).timeout
 	await screenshot("swapped")
 	# Drag the splint mail from the pack strip onto the hero: it goes back
 	# into the body-armor slot, under the cloak again.
 	var doll := game.dialogs.active as EquipmentScreen
 	var splint_chip: Button = null
-	for chip in doll._strip.get_children():
+	for chip in doll._grid.get_children():
 		if int(chip.get_meta("item_id", 0)) == int(_item("splint mail").get("objectId", -1)):
 			splint_chip = chip
 	if expect(splint_chip != null, "the pack strip offers the splint mail"):
-		expect(doll.best_slot(_item("splint mail")) == "armor.body", "its slot is the body armor")
-		await drag_between(splint_chip.get_global_rect().get_center(), doll._portrait.get_global_rect().get_center(), "dragging-onto-hero")
+		expect(doll.gear.best_slot(_item("splint mail")) == "armor.body", "its slot is the body armor")
+		await drag_between(splint_chip.get_global_rect().get_center(), doll.gear.portrait.get_global_rect().get_center(), "dragging-onto-hero")
 		var until := Time.get_ticks_msec() + 40000
 		while Time.get_ticks_msec() < until and not (_worn("splint mail") and _worn("cloak") and not _worn("leather armor")):
 			await get_tree().process_frame
@@ -97,13 +98,13 @@ func run() -> void:
 	# Drag the blocked staff onto the Quiver slot instead: the slots it fits
 	# light up while it is held (not the main hand), and the drop quivers it.
 	var quiver_slot: Button = null
-	for node in screen._bottom.get_children():
+	for node in screen.gear.buttons.values():
 		if str(node.get_meta("slot", "")) == "quiver" and not node.is_queued_for_deletion():
 			quiver_slot = node
 	if expect(staff_row != null and quiver_slot != null, "a staff to drag and the quiver slot"):
 		# A real drop on the main hand is refused: nothing reaches NetHack.
 		var main_slot: Button = null
-		for node in screen._bottom.get_children():
+		for node in screen.gear.buttons.values():
 			if str(node.get_meta("slot", "")) == "mainHand" and not node.is_queued_for_deletion():
 				main_slot = node
 		var since := events.size()
@@ -118,15 +119,16 @@ func run() -> void:
 		await wait_for_command_prompt()
 		# The arrows (now back in the pack) dropped on the hero go to the
 		# quiver, not into the sword hand.
-		game.input_router.open_ui("equipment")
+		if not expect(game.dialogs.active == screen and screen.selected_slot == "quiver", "the drop stays on the quiver"):
+			return
 		await get_tree().create_timer(0.4).timeout
 		var doll2 := game.dialogs.active as EquipmentScreen
 		var arrows_chip: Button = null
-		for chip in doll2._strip.get_children():
+		for chip in doll2._grid.get_children():
 			if int(chip.get_meta("item_id", 0)) == int(_item("arrow").get("objectId", -1)):
 				arrows_chip = chip
 		if expect(arrows_chip != null, "the pack strip offers the arrows"):
-			await drag_between(arrows_chip.get_global_rect().get_center(), doll2._portrait.get_global_rect().get_center())
+			await drag_between(arrows_chip.get_global_rect().get_center(), doll2.gear.portrait.get_global_rect().get_center())
 			var until2 := Time.get_ticks_msec() + 10000
 			while Time.get_ticks_msec() < until2 and not _quivered("arrow"):
 				await get_tree().process_frame

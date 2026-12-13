@@ -191,7 +191,13 @@ var _callout_age := 0.0
 func _place_callout() -> void:
 	var cell: Vector2i = _callout.get_meta("cell")
 	var at := screen.world.screen_of_cell(cell)
-	_callout.position = Vector2(at.x - _callout.size.x / 2.0, at.y - _callout.size.y - 34.0)
+	var view := get_viewport().get_visible_rect().size
+	var offset := 16.0 * screen.world.camera.zoom.y + 12.0
+	var y := at.y - _callout.size.y - offset
+	if y < 10:
+		y = at.y + offset
+	_callout.position = Vector2(clampf(at.x - _callout.size.x / 2.0, 10, view.x - _callout.size.x - 10), y)
+	_callout.visible = not screen.dialogs.owns_input() and not screen.hud.inspector.visible
 
 
 func _process(delta: float) -> void:

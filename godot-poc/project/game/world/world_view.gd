@@ -6,11 +6,13 @@ extends Node2D
 
 signal cell_clicked(cell: Vector2i, button: int)
 signal cell_hovered(cell: Vector2i)
+signal view_changed
 
 const TILE := 32
 const ZOOMS := [0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0]
 
 var state: GameState
+var backdrop_material: ShaderMaterial
 var terrain: TerrainLayer
 var liquids: Node2D
 var glow: EffectLayer
@@ -36,6 +38,10 @@ var _zoom_index := 4
 var _shake := 0.0
 var _hovered := Vector2i(-1, -1)
 var _overview := false
+var _panned := false
+var _camera_tween: Tween
+var _bounds := Rect2i()
+var _snap := true
 
 
 var _anim_serial := 0
@@ -47,6 +53,9 @@ func setup(game_state: GameState) -> void:
 	state.map_changed.connect(func() -> void: _dirty = true)
 	state.animation_ready.connect(_play_animation)
 	state.level_changed.connect(_on_level_changed)
+	state.hero_moved.connect(func(_from: Vector2i, _to: Vector2i) -> void:
+		if _panned:
+			center_hero())
 
 	terrain = TerrainLayer.new()
 	terrain.state = state
@@ -112,7 +121,9 @@ func setup(game_state: GameState) -> void:
 		reticle.visible = str(request.get("kind", "")) == "map_target"
 		reticle.queue_redraw()
 		compass.visible = str(request.get("kind", "")) == "direction"
-		compass.queue_redraw())
+		compass.queue_redraw()
+		if (compass.visible or reticle.visible) and _panned:
+			center_hero())
 	state.cursor_moved.connect(func(cell: Vector2i) -> void:
 		if reticle.visible:
 			reticle.queue_redraw()
@@ -135,6 +146,10 @@ func setup(game_state: GameState) -> void:
 	engulf.visible = false
 	engulf.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(engulf)
+	# The hero can move above the fog layer when blind. Targeting and
+	# effects must still draw on top of the hero.
+	for overlay in [hover_marker, reticle, compass, effects, floaters, engulf]:
+		overlay.z_index = 2
 
 	camera = Camera2D.new()
 	camera.position_smoothing_enabled = true
@@ -144,6 +159,7 @@ func setup(game_state: GameState) -> void:
 	if App.instance:
 		_zoom_index = clampi(App.instance.settings.default_zoom, 0, ZOOMS.size() - 1)
 	_apply_zoom(false)
+	get_viewport().size_changed.connect(_refit)
 	apply_settings()
 
 
@@ -157,10 +173,11 @@ func _process(delta: float) -> void:
 	if hero:
 		var hero_cell := hero.position / TILE - Vector2(0.5, 0.5)
 		(fog.material as ShaderMaterial).set_shader_parameter("hero_cell", hero_cell)
-		if not _overview and not reticle.visible:
-			# The message feed and action bar weigh on the bottom of the
-			# screen: keep the hero a little above centre.
-			camera.position = hero.position + Vector2(0, 46.0 / camera.zoom.y)
+		if not _overview and not _panned and not reticle.visible:
+			camera.position = _follow_target(hero.position)
+			if _snap:
+				_snap = false
+				camera.reset_smoothing()
 		if beacon.visible:
 			beacon.position = hero.position
 			beacon.queue_redraw()
@@ -176,9 +193,33 @@ func _process(delta: float) -> void:
 		camera.offset = Vector2.ZERO
 
 
+## Keep a small room in view when the hero stands against a wall. As the
+## known area grows, ease back to following the hero. Work only from tiles
+## the player has seen, with a hard limit on how far the hero can drift.
+func _follow_target(hero: Vector2) -> Vector2:
+	var view := get_viewport_rect().size / camera.zoom
+	var span := Vector2(_bounds.size) * TILE
+	var center := (Vector2(_bounds.position) + Vector2(_bounds.size) * 0.5) * TILE
+	# With enlarged UI, reserve room for the dock and keep a margin
+	# around the hero below the minimap and portrait.
+	var short := get_viewport_rect().size.y < 760
+	var target := hero + Vector2(0, (23.0 if short else 48.0) / camera.zoom.y)
+	for axis in 2:
+		var edge := (0.09 if short else 0.20) if axis == 0 else (0.043 if short else 0.105)
+		var drift := minf(view[axis] * edge, TILE * (4.0 if axis == 0 else 1.5))
+		var room := 1.0 - smoothstep(0.66, 1.0, span[axis] / view[axis])
+		target[axis] += clampf(center[axis] - hero[axis], -drift, drift) * room
+	return target
+
+
 func _rebuild() -> void:
+	_bounds = explored_bounds()
 	terrain.refresh()
 	actors.sync()
+	var hero := actors.hero_node()
+	if hero:
+		# Blindness hides the surroundings, never your own position.
+		hero.z_index = 1 if state.map.blind else 0
 	effects.sync_beams()
 	_update_vision()
 	_sync_engulf()
@@ -242,10 +283,10 @@ func _clamped_camera_target(target: Vector2) -> Vector2:
 
 
 func _on_level_changed(_depth: int) -> void:
-	# Fresh level: snap the camera instead of panning across the old map.
-	var hero := actors.hero_node()
-	if hero:
-		camera.reset_smoothing()
+	if _panned or _overview:
+		center_hero()
+	# Snap once the new hero and the explored bounds have both arrived.
+	_snap = true
 
 
 ## Live display settings: symbols overlay and high contrast.
@@ -253,11 +294,15 @@ func apply_settings() -> void:
 	var settings := App.instance.settings if App.instance else null
 	if settings == null:
 		return
+	if backdrop_material:
+		backdrop_material.set_shader_parameter("still", settings.reduced_motion)
+		backdrop_material.set_shader_parameter("high_contrast", settings.high_contrast)
 	camera.position_smoothing_enabled = not settings.reduced_motion
 	symbols.enabled = settings.ascii_overlay
 	var fog_material := fog.material as ShaderMaterial
 	fog_material.set_shader_parameter("memory_brightness", 0.72 if settings.high_contrast else 0.56)
-	fog_material.set_shader_parameter("torch_radius", 5.5 if settings.high_contrast else 3.6)
+	fog_material.set_shader_parameter("torch_radius", 5.5 if settings.high_contrast else 4.5)
+	fog_material.set_shader_parameter("still", settings.reduced_motion)
 	terrain.high_contrast = settings.high_contrast
 	terrain.refresh()
 
@@ -270,40 +315,108 @@ func shake(strength := 1.0) -> void:
 
 func set_zoom_index(index: int) -> void:
 	_zoom_index = clampi(index, 0, ZOOMS.size() - 1)
-	if not _overview:
+	if _overview:
+		center_hero()
+	else:
 		_apply_zoom(true)
 
 
 func zoom_in() -> void:
-	_zoom_index = mini(_zoom_index + 1, ZOOMS.size() - 1)
-	_apply_zoom(true)
+	if _overview:
+		center_hero()
+		return
+	set_zoom_index(_zoom_index + 1)
 
 
 func zoom_out() -> void:
-	_zoom_index = maxi(_zoom_index - 1, 0)
-	_apply_zoom(true)
+	if not _overview:
+		set_zoom_index(_zoom_index - 1)
+
+
+## The interface-size slider enlarges controls without magnifying the
+## map underneath them. The wheel and zoom buttons control tile size.
+func _normal_zoom() -> float:
+	var scale := App.instance.settings.ui_scale if App.instance else 1.0
+	return float(ZOOMS[_zoom_index]) / scale
+
+
+func _refit() -> void:
+	if _overview:
+		_fit_overview(false)
+	else:
+		_apply_zoom(false)
 
 
 func toggle_overview() -> void:
-	_overview = not _overview
-	beacon.visible = _overview
-	if _overview:
-		# Fit what the hero has explored (plus a margin), not the whole
-		# 80x21 grid, and never zoom in further than the normal view.
-		var bounds := explored_bounds().grow(2)
-		var view := get_viewport_rect().size - Vector2(0, 260)
-		var fit := minf(view.x / (bounds.size.x * TILE), view.y / (bounds.size.y * TILE))
-		fit = minf(fit, float(ZOOMS[_zoom_index]))
-		var center := (Vector2(bounds.position) + Vector2(bounds.size) / 2.0) * TILE + Vector2(0, 40.0 / fit)
-		if not Motion.enabled():
-			camera.zoom = Vector2(fit, fit)
-			camera.position = center
-			return
-		var tween := create_tween().set_parallel()
-		tween.tween_property(camera, "zoom", Vector2(fit, fit), 0.35).set_trans(Tween.TRANS_CUBIC)
-		tween.tween_property(camera, "position", center, 0.35).set_trans(Tween.TRANS_CUBIC)
+	if _overview or _panned:
+		center_hero()
+		return
+	_overview = true
+	beacon.visible = true
+	_fit_overview(Motion.enabled())
+	view_changed.emit()
+
+
+func _fit_overview(animated: bool) -> void:
+	# Leave enough room above and below for both corners of the HUD.
+	var bounds := explored_bounds().grow(1)
+	var window := get_viewport_rect().size
+	var top := 153 if window.y < 800 else 214
+	var bottom := 178
+	var view := window - Vector2(48, top + bottom)
+	var fit := minf(view.x / (bounds.size.x * TILE), view.y / (bounds.size.y * TILE))
+	fit = minf(fit, _normal_zoom())
+	var center := (Vector2(bounds.position) + Vector2(bounds.size) / 2.0) * TILE + Vector2(0, (bottom - top) * 0.5 / fit)
+	_stop_camera_tween()
+	if not animated:
+		camera.zoom = Vector2(fit, fit)
+		camera.position = center
+		camera.reset_smoothing()
+		return
+	_camera_tween = create_tween().set_parallel()
+	_camera_tween.tween_property(camera, "zoom", Vector2(fit, fit), 0.32).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_camera_tween.tween_property(camera, "position", center, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+func is_panned() -> bool:
+	return _panned
+
+
+func away_from_hero() -> bool:
+	return _panned or _overview
+
+
+## A drag moves only the camera. Clamp to the known area plus a margin so
+## even a room against the edge can be pulled out from under the HUD.
+func pan_to(target: Vector2) -> void:
+	_stop_camera_tween()
+	if not _panned:
+		_panned = true
+		beacon.visible = true
+		view_changed.emit()
+	var margin := get_viewport_rect().size * 0.25 / camera.zoom
+	var bounds := Rect2(_bounds)
+	camera.position = target.clamp(bounds.position * TILE - margin, bounds.end * TILE + margin)
+	camera.reset_smoothing()
+
+
+func center_hero() -> void:
+	_overview = false
+	_panned = false
+	beacon.visible = false
+	_apply_zoom(true)
+	# Position smoothing trails a long pan. Finish it with the zoom
+	# transition so the next click has a stable target.
+	if _camera_tween and _camera_tween.is_valid():
+		_camera_tween.tween_callback(camera.reset_smoothing)
 	else:
-		_apply_zoom(true)
+		_snap = true
+	view_changed.emit()
+
+
+func _stop_camera_tween() -> void:
+	if _camera_tween and _camera_tween.is_valid():
+		_camera_tween.kill()
 
 
 ## The explored part of the level, in cells (the hero's cell at least).
@@ -329,9 +442,11 @@ func is_overview() -> bool:
 
 
 func _apply_zoom(animated: bool) -> void:
-	var z: float = ZOOMS[_zoom_index]
+	_stop_camera_tween()
+	var z := _normal_zoom()
 	if animated and Motion.enabled():
-		create_tween().tween_property(camera, "zoom", Vector2(z, z), 0.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_camera_tween = create_tween()
+		_camera_tween.tween_property(camera, "zoom", Vector2(z, z), 0.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	else:
 		camera.zoom = Vector2(z, z)
 
@@ -350,14 +465,37 @@ func set_hovered(cell: Vector2i) -> void:
 		return
 	_hovered = cell
 	hover_marker.queue_redraw()
+	if compass.visible:
+		compass.queue_redraw()
+
+
+var _blocked_aim := false
+
+
+func preview_direction(cell: Vector2i, enabled: bool, valid := true) -> void:
+	_blocked_aim = enabled and not valid
+	compass.visible = enabled or state.request.get("kind") == "direction"
+	set_hovered(cell)
+	compass.queue_redraw()
 
 
 func _draw_hover() -> void:
-	if not MapModel.in_bounds(_hovered) or not state.map.is_explored(_hovered):
+	if not state.map.can_point_at(_hovered):
 		return
 	var rect := Rect2(_hovered * TILE, Vector2(TILE, TILE))
-	hover_marker.draw_rect(rect.grow(-1), Color(UiTheme.GOLD, 0.10))
-	hover_marker.draw_rect(rect.grow(-1), Color(UiTheme.GOLD, 0.75), false, 1.0)
+	var color := UiTheme.TEAL if reticle.visible else UiTheme.GOLD
+	if compass.visible:
+		var step := InputRouter.aim_step(_hovered - state.map.hero)
+		var dir := "." if step == Vector2i.ZERO else state.direction_key(step)
+		color = UiTheme.TEAL if state.offers_direction(str(state.request.get("query", "")), dir) else UiTheme.BAD
+	if _blocked_aim:
+		color = UiTheme.BAD
+	hover_marker.draw_rect(rect.grow(-1), Color(color, 0.12))
+	hover_marker.draw_rect(rect.grow(-1), Color(color, 0.70), false, 1.0)
+	for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE]:
+		var at: Vector2 = rect.position + corner * rect.size
+		var d: Vector2 = Vector2.ONE - corner * 2
+		hover_marker.draw_polyline(PackedVector2Array([at + Vector2(6 * d.x, 0), at, at + Vector2(0, 6 * d.y)]), color, 1.5)
 
 
 ## Animated brackets around NetHack's cursor while it asks for a position.
@@ -407,6 +545,7 @@ func _play_animation(frames: Array) -> void:
 	_anim_serial += 1
 	var serial := _anim_serial
 	_clear_anim_nodes()
+	_release_landings()
 	# The hero's path through the beats (travel, running).
 	var path: Array[Vector2i] = []
 	for frame in frames:
@@ -424,7 +563,9 @@ func _play_animation(frames: Array) -> void:
 			var event: Dictionary = frame.cells[index]
 			var settled: Variant = state.map.cells[index]
 			var same := settled != null and int(settled.get("glyph", -1)) == int(event.get("glyph", -2))
-			if same or str(event.get("actorId", "")) != "":
+			# Restoring sight can repaint the entire floor between beats.
+			# Only an object in flight or an effect belongs above the map.
+			if same or not (_is_flying_object(event) or EffectLayer.is_flash(_beat_cmap(event))):
 				shown.erase(index)
 			else:
 				shown[index] = event
@@ -434,10 +575,17 @@ func _play_animation(frames: Array) -> void:
 		_draw_beat(shown)
 		await get_tree().create_timer(BEAT * (2.0 if _is_explosion(shown) else 1.0)).timeout
 		if serial != _anim_serial:
-			_release_landings()
 			return
 	_clear_anim_nodes()
 	_release_landings()
+
+
+static func _is_flying_object(event: Dictionary) -> bool:
+	return event.get("semanticKind") in ["object", "corpse", "statue"] and str(event.get("actorId", "")) == ""
+
+
+static func _beat_cmap(event: Dictionary) -> int:
+	return int(event.cmapIndex) if event.get("cmapIndex") != null else -1
 
 
 ## A thrown or fired object is already in its landing cell on the settled
@@ -447,7 +595,7 @@ func _hold_back_landings(frames: Array) -> void:
 	for frame in frames:
 		for index in frame.cells:
 			var event: Dictionary = frame.cells[index]
-			if str(event.get("semanticKind", "")) == "object" and str(event.get("actorId", "")) == "":
+			if _is_flying_object(event):
 				last[int(event.get("glyph", -1))] = Vector2i(index % MapModel.WIDTH, index / MapModel.WIDTH)
 	for glyph in last:
 		var at: Vector2i = last[glyph]
@@ -481,12 +629,9 @@ func _draw_beat(shown: Dictionary) -> void:
 		var event: Dictionary = shown[index]
 		var cell := Vector2i(index % MapModel.WIDTH, index / MapModel.WIDTH)
 		var center := Vector2(cell * TILE) + Vector2(TILE, TILE) * 0.5
-		var cmap := int(event.get("cmapIndex", -1)) if event.get("cmapIndex") != null else -1
+		var cmap := _beat_cmap(event)
 		var color := EffectLayer.nethack_color(int(event.get("color", 7)))
-		if cmap >= 74 and cmap <= 86 or cmap >= 96:
-			var streak := Line2D.new()
-			streak.width = 7.0 if cmap < 96 else 0.0
-			streak.default_color = color.lightened(0.35)
+		if EffectLayer.is_flash(cmap):
 			var dir := Vector2.ZERO
 			match cmap:
 				74: dir = Vector2(0, 1)
@@ -494,6 +639,9 @@ func _draw_beat(shown: Dictionary) -> void:
 				76: dir = Vector2(1, 1)
 				77: dir = Vector2(1, -1)
 			if dir != Vector2.ZERO:
+				var streak := Line2D.new()
+				streak.width = 7.0
+				streak.default_color = color.lightened(0.35)
 				streak.points = PackedVector2Array([center - dir * TILE * 0.55, center + dir * TILE * 0.55])
 				var add := CanvasItemMaterial.new()
 				add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
@@ -512,7 +660,7 @@ func _draw_beat(shown: Dictionary) -> void:
 			floaters.add_child(glow)
 			_anim_nodes.append(glow)
 			continue
-		# A flying object (or anything else NetHack flashes): its own art.
+		# A flying object uses its own art.
 		var id := resolver.asset_for_cell(event, state.character)
 		var tex := resolver.texture(id)
 		if tex == null:
@@ -545,6 +693,19 @@ func _draw_compass() -> void:
 		return
 	var center := Vector2(hero * TILE) + Vector2(TILE, TILE) * 0.5
 	var query := str(state.request.get("query", ""))
+	var delta := _hovered - hero
+	var aim := InputRouter.aim_step(delta) if not _blocked_aim and MapModel.in_bounds(_hovered) else Vector2i.ZERO
+	if aim != Vector2i.ZERO and state.offers_direction(query, state.direction_key(aim)):
+		# The visible line shows the actual snapped direction. It says
+		# nothing about range, unseen squares or whether the attack will hit.
+		var distance := maxi(absi(delta.x), absi(delta.y))
+		for i in range(1, distance + 1):
+			var tile := hero + aim * i
+			if not state.map.is_explored(tile):
+				break
+			var rect := Rect2(tile * TILE, Vector2(TILE, TILE)).grow(-1)
+			compass.draw_rect(rect, Color(UiTheme.TEAL, 0.14))
+			compass.draw_rect(rect, Color(UiTheme.TEAL, 0.80 if i == distance else 0.44), false, 1.0)
 	for dir in GameState.DIRECTION_ORDER:
 		# Only the directions NetHack offers, when it lists them ([>]).
 		if not state.offers_direction(query, state.direction_key(dir)):
@@ -552,11 +713,13 @@ func _draw_compass() -> void:
 		var cell: Vector2i = hero + dir
 		var c := state.map.cell(cell)
 		var interesting: bool = str(c.get("actorId", "")) != "" or Terrain.classify(c).kind in [Terrain.Kind.DOOR_CLOSED, Terrain.Kind.DOOR_OPEN]
-		var tip := center + Vector2(dir) * TILE * 0.95
+		var tip := center + Vector2(dir) * TILE * 0.60
 		var normal := Vector2(dir).normalized()
 		var side := Vector2(-normal.y, normal.x) * 6.0
-		var color := Color(UiTheme.GOLD, 0.95 if interesting else 0.55)
-		compass.draw_colored_polygon(PackedVector2Array([tip + normal * 6.0, tip - side, tip + side]), color)
-		if interesting:
+		var color := UiTheme.TEAL if dir == aim else Color(UiTheme.GOLD, 0.95 if interesting else 0.73)
+		var arrow := PackedVector2Array([tip - side, tip + normal * 5.0, tip + side])
+		compass.draw_polyline(arrow, Color(0, 0, 0, 0.74), 4.0, true)
+		compass.draw_polyline(arrow, color, 2.5, true)
+		if interesting and dir != aim:
 			compass.draw_rect(Rect2(cell * TILE, Vector2(TILE, TILE)).grow(-1), Color(UiTheme.GOLD, 0.6), false, 1.5)
 	compass.draw_arc(center, TILE * 0.62, 0, TAU, 32, Color(UiTheme.GOLD, 0.35), 1.0)

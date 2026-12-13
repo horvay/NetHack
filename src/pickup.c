@@ -39,11 +39,12 @@ staticfn struct obj *floor_container_by_id(unsigned int);
 staticfn struct obj *contained_obj_by_id(struct obj *, unsigned int);
 staticfn boolean direct_container_blind_cockatrice_floor(void);
 staticfn boolean direct_container_can_lift_all(struct obj *, struct obj *,
-                                              char *, size_t);
+                                              long, char *, size_t);
 staticfn long mbag_item_gone(boolean, struct obj *, boolean);
 staticfn int stash_ok(struct obj *);
 staticfn void explain_container_prompt(boolean);
 staticfn int traditional_loot(boolean);
+staticfn int move_loot_stack(struct obj *, boolean, long);
 staticfn int menu_loot(int, boolean);
 staticfn int tip_ok(struct obj *);
 staticfn int choose_tip_container_menu(void);
@@ -2572,6 +2573,8 @@ struct container_transfer_request_state {
     /* Further stacks moved by the same command, in the same turn, as
        NetHack's own loot menu moves several (container_transfer_add_item). */
     unsigned int more_ids[256];
+    /* One per item including the first. Zero means the whole stack. */
+    unsigned int counts[257];
     int more_count;
     char direction[32];
     char transaction_id[96];
@@ -2709,9 +2712,9 @@ direct_container_blind_cockatrice_floor(void)
 
 staticfn boolean
 direct_container_can_lift_all(struct obj *obj, struct obj *container,
-                              char *reason, size_t reason_size)
+                              long count, char *reason, size_t reason_size)
 {
-    long count, can_carry;
+    long can_carry;
     int old_wt, new_wt, prev_encumbr, next_encumbr;
 
     if (!obj || !container) {
@@ -2733,7 +2736,6 @@ direct_container_can_lift_all(struct obj *obj, struct obj *container,
         return FALSE;
     }
 
-    count = obj->quan;
     can_carry = carry_count(obj, container, count, FALSE, &old_wt, &new_wt);
     if (can_carry < count) {
         Snprintf(reason, reason_size, "%s",
@@ -2760,12 +2762,13 @@ direct_container_can_lift_all(struct obj *obj, struct obj *container,
 
 void
 container_transfer_set_request(unsigned int container_id, unsigned int item_id,
-                               const char *direction,
+                               unsigned int count, const char *direction,
                                const char *transaction_id)
 {
     g_container_transfer_request.pending = TRUE;
     g_container_transfer_request.container_id = container_id;
     g_container_transfer_request.item_id = item_id;
+    g_container_transfer_request.counts[0] = count;
     g_container_transfer_request.more_count = 0;
     Snprintf(g_container_transfer_request.direction,
              sizeof g_container_transfer_request.direction, "%s",
@@ -2777,11 +2780,13 @@ container_transfer_set_request(unsigned int container_id, unsigned int item_id,
 
 /* One more stack for the pending transfer (same container and direction). */
 void
-container_transfer_add_item(unsigned int item_id)
+container_transfer_add_item(unsigned int item_id, unsigned int count)
 {
     if (item_id && g_container_transfer_request.more_count
-                       < (int) SIZE(g_container_transfer_request.more_ids))
+                       < (int) SIZE(g_container_transfer_request.more_ids)) {
         g_container_transfer_request.more_ids[g_container_transfer_request.more_count++] = item_id;
+        g_container_transfer_request.counts[g_container_transfer_request.more_count] = count;
+    }
 }
 
 /* Called before every command: anything but a direct container command
@@ -3319,6 +3324,22 @@ doshimcontainersnapshot(void)
     return learned ? ECMD_TIME : ECMD_OK;
 }
 
+/* Use the same split, move and rollback for menu picks and for a drag
+   between panes. An exploding container has already deleted both objects. */
+staticfn int
+move_loot_stack(struct obj *obj, boolean put_in, long count)
+{
+    struct obj *picked = obj;
+    int res;
+
+    if (count > 0 && count < obj->quan)
+        picked = splitobj(obj, count);
+    res = put_in ? in_container(picked) : out_container(picked);
+    if (res <= 0 && gc.current_container && picked != obj)
+        (void) unsplitobj(picked);
+    return res;
+}
+
 int
 doshimcontainertransfer(void)
 {
@@ -3363,6 +3384,7 @@ doshimcontainertransfer(void)
         gs.sellobj_first = TRUE;
         for (i = 0; i < n; i++) {
             const char *why = (const char *) 0;
+            unsigned int count = g_container_transfer_request.counts[i];
 
             reason[0] = '\0';
             if (taking_out) {
@@ -3373,13 +3395,18 @@ doshimcontainertransfer(void)
                     why = "artifacts require the normal NetHack loot flow";
                 else if (!u_safe_from_fatal_corpse(obj, st_all))
                     why = "fatal corpse touch checks require the normal NetHack loot flow";
-                else if (!direct_container_can_lift_all(obj, container, reason, sizeof reason))
-                    why = reason[0] ? reason : "hero cannot carry the selected item directly";
             } else {
                 obj = inventory_obj_by_id(ids[i]);
                 if (!obj || obj->where != OBJ_INVENT)
                     why = "item is no longer in the hero inventory";
             }
+            if (!why && count > (unsigned long) obj->quan)
+                why = "the selected stack no longer has that many items";
+            if (!why && taking_out
+                && !direct_container_can_lift_all(obj, container,
+                                                  count ? (long) count : obj->quan,
+                                                  reason, sizeof reason))
+                why = reason[0] ? reason : "hero cannot carry the selected item directly";
             if (why) {
                 if (!refused++)
                     Strcpy(first_refusal, why);
@@ -3387,7 +3414,7 @@ doshimcontainertransfer(void)
             }
             gc.current_container = container;
             attempted++;
-            res = taking_out ? out_container(obj) : in_container(obj);
+            res = move_loot_stack(obj, !taking_out, (long) count);
             /* A bag of holding blown up by what went in deletes itself
                (do_boh_explosion) and clears current_container. */
             if (res < 0 && !gc.current_container)
@@ -4253,24 +4280,9 @@ menu_loot(int retry, boolean put_in)
             for (i = 0; i < n; i++) {
                 otmp = pick_list[i].item.a_obj;
                 assert(otmp != 0);
-                count = pick_list[i].count;
-                if (count > 0 && count < otmp->quan) {
-                    otmp = splitobj(otmp, count);
-                    /* special split case also handled by askchain() */
-                }
-                res = put_in ? in_container(otmp) : out_container(otmp);
-                if (res <= 0) {
-                    if (!gc.current_container) {
-                        /* otmp caused current_container to explode;
-                           both are now gone */
-                        otmp = 0; /* and break loop */
-                    } else if (otmp && otmp != pick_list[i].item.a_obj) {
-                        /* split occurred, merge again */
-                        (void) unsplitobj(otmp);
-                    }
-                    if (res < 0)
-                        break;
-                }
+                res = move_loot_stack(otmp, put_in, pick_list[i].count);
+                if (res < 0)
+                    break;
             }
             free((genericptr_t) pick_list);
         }

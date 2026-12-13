@@ -9,7 +9,7 @@ var selected := false:
 		selected = value
 		_restyle()
 var count_label: Label
-var quantity_spin: SpinBox
+var quantity_spin: StackAmount
 var stack_size := 1
 ## Show the quantity stepper even when the row isn't selected (item pickers).
 var always_show_quantity := false:
@@ -71,7 +71,7 @@ func _init() -> void:
 	count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	count_label.visible = false
 	row.add_child(count_label)
-	quantity_spin = SpinBox.new()
+	quantity_spin = StackAmount.new()
 	quantity_spin.visible = false
 	quantity_spin.custom_minimum_size = Vector2(120, 0)
 	quantity_spin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -108,6 +108,20 @@ func setup_plain(letter: String, text: String) -> void:
 	_icon.visible = false
 
 
+## Narrow transfer panes have to share space with the amount control.
+func wrap_name() -> void:
+	_name.add_theme_font_size_override("font_size", 17)
+	_name.size_flags_vertical = Control.SIZE_FILL
+	_name.custom_minimum_size.y = 44
+	_name.clip_text = false
+	_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_name.max_lines_visible = 2
+
+
+func matches_search(needle: String) -> bool:
+	return needle == "" or _name.text.to_lower().contains(needle)
+
+
 func set_checkable(on: bool) -> void:
 	_check.visible = on
 	_restyle()
@@ -116,7 +130,6 @@ func set_checkable(on: bool) -> void:
 ## Stacks (e.g. "12 arrows") get a quantity stepper while selected.
 func set_stack(size: int) -> void:
 	stack_size = size
-	quantity_spin.min_value = 1
 	quantity_spin.max_value = size
 	quantity_spin.value = size
 	quantity_spin.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -145,10 +158,11 @@ func set_count(count: int) -> void:
 
 func _restyle() -> void:
 	if _check:
+		_check.add_theme_color_override("font_color", UiTheme.TEAL if selected else UiTheme.INK_FAINT)
 		_check.text = "◆" if selected else "◇"
 	if quantity_spin:
 		quantity_spin.visible = (selected or always_show_quantity) and stack_size > 1
 	if selected:
-		add_theme_stylebox_override("normal", UiTheme.button_style(Color("2a2414"), Color(UiTheme.GOLD, 0.7), 6))
+		add_theme_stylebox_override("normal", UiTheme.button_style(Color("19383a"), Color(UiTheme.TEAL, 0.8), 6))
 	else:
 		remove_theme_stylebox_override("normal")

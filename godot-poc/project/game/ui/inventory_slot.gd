@@ -5,16 +5,16 @@ extends Button
 ## wielded or in use a band naming where ("Body", "Left ring", "Quiver").
 
 signal activated(slot: InventorySlot)
-## Another slot was dropped on this one (NetHack's #adjust: move or swap
-## their letters). Only where reordering is offered (reorderable).
-signal reorder_requested(from_item: Dictionary, to_item: Dictionary)
-
-var reorderable := false
+var named_card := false
 
 const SIZE := 92.0
 
 var item: Dictionary
 var state: GameState
+var swap_target := false:
+	set(value):
+		swap_target = value
+		queue_redraw()
 var is_selected := false:
 	set(value):
 		is_selected = value
@@ -31,27 +31,32 @@ func setup(p_item: Dictionary, p_state: GameState) -> void:
 	flat = true
 
 
-func _get_drag_data(_at: Vector2) -> Variant:
-	if not reorderable:
-		return null
-	var preview := TextureRect.new()
-	preview.texture = ItemText.icon(item, state)
-	preview.custom_minimum_size = Vector2(56, 56)
-	preview.size = Vector2(56, 56)
-	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	preview.modulate.a = 0.85
-	set_drag_preview(preview)
-	return {"inventory_slot": item}
-
-
-func _can_drop_data(_at: Vector2, data: Variant) -> bool:
-	return reorderable and data is Dictionary and (data as Dictionary).has("inventory_slot") \
-		and int((data.inventory_slot as Dictionary).get("selector", 0)) != int(item.get("selector", 0))
-
-
-func _drop_data(_at: Vector2, data: Variant) -> void:
-	reorder_requested.emit(data.inventory_slot, item)
+func show_name() -> void:
+	named_card = true
+	custom_minimum_size = Vector2(90, 126)
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var label := UiTheme.caption(ItemText.card_name(item), ItemText.name_color(item), 16)
+	label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	label.offset_top = -66
+	label.offset_bottom = -24
+	label.offset_left = 4
+	label.offset_right = -4
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.max_lines_visible = 2
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_constant_override("line_spacing", 0)
+	label.clip_text = true
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(label)
+	if ItemText.equip_place(item).is_empty():
+		var sub := UiTheme.caption(ItemText.sentence(str(item.get("publicClass", ""))), UiTheme.INK_FAINT, 14)
+		sub.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		sub.offset_top = -24
+		sub.offset_bottom = -4
+		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		add_child(sub)
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -62,7 +67,7 @@ func _gui_input(event: InputEvent) -> void:
 
 func _draw() -> void:
 	var rect := Rect2(Vector2.ZERO, size)
-	var frame := Color(1, 1, 1, 0.10)
+	var frame := Color("374955")
 	match ItemText.beatitude(item):
 		"blessed":
 			frame = Color(ItemText.BLESSED, 0.75)
@@ -70,9 +75,10 @@ func _draw() -> void:
 			frame = Color(ItemText.CURSED, 0.75)
 		"uncursed":
 			frame = Color(1, 1, 1, 0.28)
-	var fill := Color("12131a")
-	if is_hovered():
-		fill = Color("1c1d27")
+	var fill := UiTheme.PANEL_RAISED if named_card else UiTheme.WELL
+	if swap_target or (is_hovered() and not get_viewport().gui_is_dragging()):
+		fill = Color("2b4048")
+		frame = UiTheme.TEAL
 	var style := StyleBoxFlat.new()
 	# Blessed and cursed tint the tile itself, so they read at a glance.
 	match ItemText.beatitude(item):
@@ -81,18 +87,21 @@ func _draw() -> void:
 		"cursed":
 			fill = fill.lerp(ItemText.CURSED, 0.12)
 	style.bg_color = fill
-	style.border_color = UiTheme.GOLD if is_selected else frame
+	style.border_color = UiTheme.GOLD if is_selected or has_focus() else frame
 	style.set_border_width_all(2 if is_selected or ItemText.beatitude(item) in ["blessed", "cursed"] else 1)
+	if swap_target:
+		style.border_color = UiTheme.TEAL
+		style.set_border_width_all(3)
 	style.set_corner_radius_all(8)
 	style.anti_aliasing = true
 	if ItemText.is_worn(item):
-		style.shadow_color = Color(UiTheme.GOLD, 0.35)
-		style.shadow_size = 6
+		style.shadow_color = Color(UiTheme.GOLD, 0.15)
+		style.shadow_size = 3
 	draw_style_box(style, rect)
 	var icon := ItemText.icon(item, state)
 	if icon:
-		var icon_size := 52.0
-		var lift := 8.0 if not ItemText.equip_place(item).is_empty() else 0.0
+		var icon_size := 50.0 if named_card else 52.0
+		var lift := 29.0 if named_card else (8.0 if not ItemText.equip_place(item).is_empty() else 0.0)
 		draw_texture_rect(icon, Rect2((size - Vector2(icon_size, icon_size)) / 2.0 - Vector2(0, lift), Vector2(icon_size, icon_size)), false)
 	var font := UiTheme.bold_font()
 	var letter := char(int(item.get("selector", 0)))
@@ -125,7 +134,7 @@ func _draw() -> void:
 		# Bottom right, or top right when the band takes the bottom.
 		var q := str(quantity)
 		var w := font.get_string_size(q, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-		var at := Vector2(size.x - w - 7, size.y - 26 if not place.is_empty() else size.y - 7)
+		var at := Vector2(size.x - w - 7, size.y - 66 if named_card else (size.y - 26 if not place.is_empty() else size.y - 7))
 		draw_string_outline(font, at, q, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.9))
 		draw_string(font, at, q, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color.WHITE)
 	if not place.is_empty():
@@ -137,7 +146,7 @@ func _draw() -> void:
 		band_style.corner_radius_bottom_right = 7
 		draw_style_box(band_style, band)
 		var tag := str(place.tag)
-		var tag_size := 13
+		var tag_size := 15 if named_card else 13
 		var tw := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, tag_size).x
 		draw_string(font, Vector2((size.x - tw) / 2.0, size.y - 7), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, tag_size,
 			UiTheme.GOLD.lightened(0.3) if place.order < 20 else Color("a9d4ff"))

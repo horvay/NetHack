@@ -79,6 +79,8 @@ func run() -> void:
 		game.input_router.open_ui("settings")
 		await get_tree().create_timer(0.8).timeout
 		var settings := game.dialogs.active as SettingsScreen
+		await click_control(settings.tabs.Audio)
+		await get_tree().create_timer(0.3).timeout
 		var label: Label = settings.find_child("NowPlaying", true, false) if settings else null
 		var stem := music.take_stem()
 		expect(stem.begins_with("dungeon-calm-t"), "the playing take is known (%s)" % stem)
@@ -87,7 +89,7 @@ func run() -> void:
 		await screenshot("now-playing")
 		var reject: Button = settings.find_child("RejectTake", true, false) if settings else null
 		if expect(reject != null, "Settings has the reject button"):
-			reject.pressed.emit()
+			await click_control(reject)
 			await get_tree().create_timer(0.3).timeout
 			var listed := FileAccess.get_file_as_string(music.rejected_path).strip_edges()
 			expect(listed == stem, "the take is listed for regeneration (%s)" % listed)

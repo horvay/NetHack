@@ -14,7 +14,7 @@ var name_label: Label
 var title_label: Label
 var hp_bar: StatBar
 var pw_bar: StatBar
-var stats_row: HBoxContainer
+var stats_row: HFlowContainer
 var conditions_row: HFlowContainer
 var feed: MessageFeed
 var inspector: CellInspector
@@ -29,6 +29,7 @@ var hero_card: PanelContainer
 ## pointer is over the hero card or always (Settings).
 var details: VBoxContainer
 var _detail_labels: Dictionary = {}
+var _compact := false
 
 
 func setup(game_screen: GameScreen) -> void:
@@ -40,6 +41,9 @@ func setup(game_screen: GameScreen) -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = UiTheme.theme()
 	add_child(root)
+	var quick_aim := QuickAim.new()
+	quick_aim.setup(screen)
+	root.add_child(quick_aim)
 	_build_hero_card()
 	var feed_backing := TextureRect.new()
 	var gradient := GradientTexture2D.new()
@@ -70,9 +74,17 @@ func setup(game_screen: GameScreen) -> void:
 	pile_peek = PilePeek.new()
 	pile_peek.setup(screen)
 	root.add_child(pile_peek)
+	screen.world.view_changed.connect(func() -> void:
+		feed.visible = not screen.world.is_panned()
+		if not feed.visible:
+			pile_peek._hide())
+	state.message_added.connect(func(_entry: Dictionary) -> void: feed.visible = true)
 	minimap = MiniMap.new()
 	minimap.setup(screen)
 	root.add_child(minimap)
+	minimap.size_changed.connect(pile_peek.fit, CONNECT_DEFERRED)
+	for region in [hero_card, action_bar._dock, action_bar.here, action_bar.guide, minimap, feed, pile_peek]:
+		region.mouse_entered.connect(screen.input_router.clear_hover)
 	fade = ColorRect.new()
 	fade.color = Color(0, 0, 0, 0)
 	fade.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -93,61 +105,119 @@ func _build_hero_card() -> void:
 	var card := PanelContainer.new()
 	hero_card = card
 	card.position = Vector2(18, 16)
-	card.add_theme_stylebox_override("panel", UiTheme.panel_style(UiTheme.PANEL, UiTheme.LINE, 12, 1, 22))
+	UiTheme.frame(card, 12, 20)
+	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	card.gui_input.connect(_hero_input)
 	root.add_child(card)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 4)
+	card.add_child(content)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14)
-	card.add_child(row)
+	row.add_theme_constant_override("separation", 13)
+	content.add_child(row)
 
 	var frame := PanelContainer.new()
-	var frame_style := UiTheme.panel_style(Color("0a0b10"), Color(UiTheme.GOLD, 0.55), 10, 2, 0)
-	frame_style.set_content_margin_all(3)
+	var frame_style := UiTheme.inset_style(2)
+	frame_style.border_color = Color(UiTheme.GOLD, 0.65)
 	frame.add_theme_stylebox_override("panel", frame_style)
+	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(frame)
+	var sun := GradientTexture2D.new()
+	sun.gradient = Gradient.new()
+	sun.gradient.set_color(0, Color("825e33"))
+	sun.gradient.set_color(1, Color("0a151c"))
+	sun.fill = GradientTexture2D.FILL_RADIAL
+	sun.fill_from = Vector2(0.5, 0.45)
+	sun.fill_to = Vector2(1.0, 1.0)
+	var backing := TextureRect.new()
+	backing.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	backing.texture = sun
+	frame.add_child(backing)
 	portrait = TextureRect.new()
-	portrait.custom_minimum_size = Vector2(88, 88)
+	portrait.custom_minimum_size = Vector2(108, 120)
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	frame.add_child(portrait)
 
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 5)
+	column.add_theme_constant_override("separation", 4)
 	row.add_child(column)
+	var heading := HBoxContainer.new()
+	heading.add_theme_constant_override("separation", 10)
+	column.add_child(heading)
 	name_label = Label.new()
 	name_label.theme_type_variation = "HeaderLabel"
-	name_label.add_theme_font_size_override("font_size", 22)
-	column.add_child(name_label)
+	name_label.add_theme_font_size_override("font_size", 23)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_label.clip_text = true
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	heading.add_child(name_label)
+	heading.add_child(UiTheme.caption("Gear  ›", UiTheme.TEAL, 16))
 	title_label = Label.new()
 	title_label.theme_type_variation = "CaptionLabel"
+	title_label.clip_text = true
+	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	column.add_child(title_label)
 	hp_bar = StatBar.new(UiTheme.HP, "HP")
 	column.add_child(hp_bar)
 	pw_bar = StatBar.new(UiTheme.ENERGY, "Pw")
 	pw_bar.custom_minimum_size = hp_bar.custom_minimum_size
 	column.add_child(pw_bar)
-	stats_row = HBoxContainer.new()
-	stats_row.add_theme_constant_override("separation", 12)
+	stats_row = _stat_line()
 	column.add_child(stats_row)
-	for key in ["Dlvl", "Lv", "AC", "$", "T"]:
+	for key in ["Lv", "AC", "$", "T"]:
 		var chip := Label.new()
 		chip.add_theme_font_size_override("font_size", 16)
 		chip.add_theme_color_override("font_color", UiTheme.INK_DIM)
-		chip.tooltip_text = {"Dlvl": "Dungeon level", "Lv": "Experience level", "AC": "Armor class (lower is better)", "$": "Gold", "T": "Turns"}[key]
+		chip.tooltip_text = {"Lv": "Experience level", "AC": "Armor class (lower is better)", "$": "Gold", "T": "Turns"}[key]
 		chip.mouse_filter = Control.MOUSE_FILTER_PASS
 		stats_row.add_child(chip)
 		_stat_labels[key] = chip
 	conditions_row = HFlowContainer.new()
 	conditions_row.add_theme_constant_override("h_separation", 6)
 	conditions_row.add_theme_constant_override("v_separation", 4)
-	conditions_row.custom_minimum_size = Vector2(220, 0)
-	column.add_child(conditions_row)
-	_build_details(column)
+	conditions_row.custom_minimum_size = Vector2(320, 0)
+	content.add_child(conditions_row)
+	_build_details(content)
+	root.resized.connect(_fit_card)
+	_fit_card()
+
+
+func _fit_card() -> void:
+	_compact = root.size.y < 800 or root.size.x < 1370
+	hero_card.position = Vector2(12, 10) if _compact else Vector2(18, 16)
+	UiTheme.frame(hero_card, 9 if _compact else 12, 18)
+	portrait.custom_minimum_size = Vector2(74, 87) if _compact else Vector2(108, 120)
+	name_label.add_theme_font_size_override("font_size", 20 if _compact else 23)
+	var column := hp_bar.get_parent() as VBoxContainer
+	column.add_theme_constant_override("separation", 2 if _compact else 4)
+	stats_row.add_theme_constant_override("h_separation", 8 if _compact else 12)
+	hp_bar.custom_minimum_size = Vector2(202, 22) if _compact else Vector2(242, 24)
+	pw_bar.custom_minimum_size = hp_bar.custom_minimum_size
+	conditions_row.custom_minimum_size.x = 280 if _compact else 320
+	_refresh_details_visibility()
+	hero_card.reset_size()
+
+
+func _hero_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		if screen.input_router.can_use_map_actions() and not screen.dialogs.owns_input():
+			screen.input_router.open_ui("equipment")
+		hero_card.accept_event()
 
 
 const ATTRIBUTES := [["St", StatusModel.Field.STR, "Strength"], ["Dx", StatusModel.Field.DX, "Dexterity"],
 	["Co", StatusModel.Field.CO, "Constitution"], ["In", StatusModel.Field.IN, "Intelligence"],
 	["Wi", StatusModel.Field.WI, "Wisdom"], ["Ch", StatusModel.Field.CH, "Charisma"]]
+
+
+## A large gold total, long turn count, score or terrain name must never
+## push the portrait out over a prompt. Keep each fact on a single line.
+func _stat_line() -> HFlowContainer:
+	var line := HFlowContainer.new()
+	line.add_theme_constant_override("h_separation", 12)
+	line.add_theme_constant_override("v_separation", 2)
+	return line
 
 
 func _build_details(column: VBoxContainer) -> void:
@@ -160,6 +230,7 @@ func _build_details(column: VBoxContainer) -> void:
 	for child in hero_card.find_children("*", "Control", true, false):
 		if (child as Control).mouse_filter == Control.MOUSE_FILTER_STOP:
 			(child as Control).mouse_filter = Control.MOUSE_FILTER_PASS
+		(child as Control).mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	hero_card.mouse_entered.connect(_on_card_hover.bind(true))
 	hero_card.mouse_exited.connect(_on_card_hover.bind(false))
 	if App.instance:
@@ -169,8 +240,7 @@ func _build_details(column: VBoxContainer) -> void:
 	rule.color = Color(UiTheme.GOLD, 0.25)
 	rule.custom_minimum_size = Vector2(0, 1)
 	details.add_child(rule)
-	var attributes := HBoxContainer.new()
-	attributes.add_theme_constant_override("separation", 12)
+	var attributes := _stat_line()
 	details.add_child(attributes)
 	for spec in ATTRIBUTES:
 		var label := Label.new()
@@ -179,8 +249,7 @@ func _build_details(column: VBoxContainer) -> void:
 		label.mouse_filter = Control.MOUSE_FILTER_PASS
 		attributes.add_child(label)
 		_detail_labels[spec[1]] = label
-	var progress := HBoxContainer.new()
-	progress.add_theme_constant_override("separation", 12)
+	var progress := _stat_line()
 	details.add_child(progress)
 	for spec in [[StatusModel.Field.EXP, "Experience points"], [StatusModel.Field.SCORE, "Score"], [StatusModel.Field.TERRAIN, "What the hero stands on"]]:
 		var label := Label.new()
@@ -197,7 +266,8 @@ var _card_hovered := false
 
 func _process(_delta: float) -> void:
 	# The level banner never peeks out from behind a dialog.
-	level_banner.visible = not screen.dialogs.owns_input()
+	level_banner.visible = root.size.x > 1180 and not root.get_viewport().gui_is_dragging() \
+		and not screen.dialogs.owns_input() and not screen.dialogs.banner.visible and not screen.danger.panel.visible
 
 
 func _on_card_hover(hovered: bool) -> void:
@@ -207,6 +277,7 @@ func _on_card_hover(hovered: bool) -> void:
 
 func _refresh_details_visibility() -> void:
 	var show := _card_hovered or (App.instance != null and App.instance.settings.detailed_status)
+	title_label.visible = show or not _compact
 	if details.visible != show:
 		details.visible = show
 		hero_card.reset_size()
@@ -215,35 +286,41 @@ func _refresh_details_visibility() -> void:
 func _build_level_banner() -> void:
 	level_banner = Label.new()
 	level_banner.theme_type_variation = "HeaderLabel"
-	level_banner.add_theme_font_size_override("font_size", 40)
-	level_banner.add_theme_constant_override("outline_size", 10)
-	level_banner.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	level_banner.add_theme_font_size_override("font_size", 26)
+	level_banner.add_theme_constant_override("outline_size", 6)
+	level_banner.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
 	level_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	level_banner.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	# A dark band behind it, so it reads as a title card over the map, not
-	# text painted on the walls.
-	var band := StyleBoxFlat.new()
-	band.bg_color = Color(0.02, 0.02, 0.03, 0.72)
-	band.border_color = Color(UiTheme.GOLD, 0.35)
-	band.border_width_top = 1
-	band.border_width_bottom = 1
-	band.content_margin_top = 10
-	band.content_margin_bottom = 10
-	level_banner.add_theme_stylebox_override("normal", band)
+	level_banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	level_banner.add_theme_stylebox_override("normal", UiTheme.panel_style(UiTheme.PANEL, Color(UiTheme.GOLD, 0.45), 6, 1, 12))
 	level_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	# Below the minimap, so the two never overlap.
-	level_banner.position = Vector2(-520, 236)
-	level_banner.size = Vector2(1040, 76)
+	level_banner.offset_top = 24.0
 	level_banner.modulate.a = 0.0
 	level_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(level_banner)
 	minimap.size_changed.connect(_place_level_banner)
+	root.resized.connect(_place_level_banner)
+	_place_level_banner.call_deferred()
 
 
-## Below the minimap, so the two never overlap (it grows with Settings >
-## Minimap).
 func _place_level_banner() -> void:
-	level_banner.position.y = maxf(236.0, minimap.offset_top + minimap.get_combined_minimum_size().y + 14.0)
+	place_banner(level_banner, 540.0)
+
+
+## All prompts share the gap between the actual corner panels. The largest
+## minimap and expanded attributes leave an asymmetric gap on small screens.
+func banner_space() -> float:
+	return maxf(minimap.get_global_rect().position.x - hero_card.get_global_rect().end.x - 28.0, 210.0)
+
+
+func place_banner(control: Control, preferred_width: float) -> void:
+	var left := hero_card.get_global_rect().end.x + 14.0
+	var right := minimap.get_global_rect().position.x - 14.0
+	var width := minf(preferred_width, banner_space())
+	var center := clampf(root.size.x * 0.5, left + width / 2.0, maxf(left + width / 2.0, right - width / 2.0))
+	control.offset_left = roundf(center - (root.size.x + width) / 2.0)
+	control.offset_right = control.offset_left + floorf(width)
+	control.offset_bottom = control.offset_top + 1.0
 
 
 ## The hero's portrait, or the monster's tile while polymorphed; faded
@@ -260,9 +337,17 @@ func _refresh_portrait() -> void:
 	if asset == portrait_asset:
 		return
 	portrait_asset = asset
-	portrait.texture = resolver.portrait(asset)
-	# Monster tiles are pixel art; the hero's portrait is painted.
-	portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if resolver.assets.get(asset, {}).get("portrait", false) else CanvasItem.TEXTURE_FILTER_NEAREST
+	var picture := resolver.portrait(asset)
+	# Show the face and shoulders here. The pack shows the whole figure.
+	if picture and asset.ends_with("-avatar") and resolver.assets.get(asset, {}).get("portrait", false):
+		var bust := AtlasTexture.new()
+		bust.atlas = picture
+		bust.region = Rect2(picture.get_size() * Vector2(0.22, 0), picture.get_size() * Vector2(0.56, 0.62))
+		portrait.texture = bust
+		portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	else:
+		portrait.texture = picture
+		portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 
 func _refresh_status() -> void:
@@ -270,20 +355,19 @@ func _refresh_status() -> void:
 	var character := state.character
 	_refresh_portrait()
 	name_label.text = str(character.get("name", ""))
+	name_label.tooltip_text = name_label.text + "   ·   Click for equipment"
 	var title := status.title()
 	var dash := title.find(" the ")
 	title_label.text = ItemText.sentence(title.substr(dash + 1) if dash >= 0 else title) + "  ·  " + _alignment_word(status.text(StatusModel.Field.ALIGN))
 	hp_bar.set_values(status.hp(), status.hp_max())
 	pw_bar.set_values(status.energy(), status.energy_max())
-	_stat_labels["Dlvl"].text = state.level_name()
-	_stat_labels["Dlvl"].tooltip_text = state.level_name(true)
 	# While polymorphed NetHack reports hit dice instead of a level.
 	var hit_dice := status.number(StatusModel.Field.HD) if status.polymorphed else 0
 	_stat_labels["Lv"].text = ("HD %d" % hit_dice) if hit_dice > 0 else "Lv " + status.text(StatusModel.Field.XP)
 	_stat_labels["Lv"].tooltip_text = "Hit dice (polymorphed)" if hit_dice > 0 else "Experience level"
-	_stat_labels["AC"].text = "AC " + status.text(StatusModel.Field.AC)
-	_stat_labels["$"].text = "◆ " + status.text(StatusModel.Field.GOLD)
-	_stat_labels["T"].text = ("T " + status.text(StatusModel.Field.TIME)) if status.text(StatusModel.Field.TIME) != "" else ""
+	_stat_labels["AC"].text = "Armor " + status.text(StatusModel.Field.AC)
+	_stat_labels["$"].text = "Gold " + status.text(StatusModel.Field.GOLD)
+	_stat_labels["T"].text = ("Turn " + status.text(StatusModel.Field.TIME)) if status.text(StatusModel.Field.TIME) != "" else ""
 	for spec in ATTRIBUTES:
 		var value := status.text(spec[1])
 		var label: Label = _detail_labels[spec[1]]
@@ -302,7 +386,7 @@ func _refresh_status() -> void:
 		var color := UiTheme.nh_color(int(status.colors.get(pair[1], UiTheme.NO_COLOR)), UiTheme.INK_DIM)
 		if color != UiTheme.INK_DIM:
 			_stat_labels[pair[0]].add_theme_color_override("font_color", color)
-	for key in ["Dlvl", "Lv", "AC", "$"]:
+	for key in ["Lv", "AC", "$"]:
 		var label: Label = _stat_labels[key]
 		if label.has_meta("last") and label.get_meta("last") != label.text:
 			_pulse(label)
@@ -352,7 +436,9 @@ func _refresh_conditions() -> void:
 		skill.add_theme_font_size_override("font_size", 16)
 		skill.add_theme_color_override("font_color", UiTheme.GOLD)
 		skill.add_theme_stylebox_override("normal", UiTheme.button_style(Color(UiTheme.GOLD, 0.18), Color(UiTheme.GOLD, 0.9), 8))
-		skill.pressed.connect(func() -> void: screen.input_router.send_command("#enhance\n"))
+		skill.pressed.connect(func() -> void:
+			if screen.input_router.can_use_map_actions():
+				screen.input_router.send_command("#enhance\n"))
 		conditions_row.add_child(skill)
 	for effect in effects:
 		conditions_row.add_child(_status_badge(effect))

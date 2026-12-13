@@ -7,6 +7,11 @@ extends Node
 
 var screen: GameScreen
 var _mouse_cell := Vector2i(-1, -1)
+var _held_button := MOUSE_BUTTON_NONE
+var _press_at := Vector2.ZERO
+var _camera_start := Vector2.ZERO
+var _pressed_cell := Vector2i(-1, -1)
+var _panning := false
 
 const ARROWS := {KEY_LEFT: "h", KEY_RIGHT: "l", KEY_UP: "k", KEY_DOWN: "j", KEY_HOME: "y", KEY_PAGEUP: "u", KEY_END: "b", KEY_PAGEDOWN: "n"}
 const NUMPAD := {KEY_KP_1: "b", KEY_KP_2: "j", KEY_KP_3: "n", KEY_KP_4: "h", KEY_KP_5: ".", KEY_KP_6: "l", KEY_KP_7: "y", KEY_KP_8: "k", KEY_KP_9: "u"}
@@ -15,6 +20,56 @@ const NUMPAD := {KEY_KP_1: "b", KEY_KP_2: "j", KEY_KP_3: "n", KEY_KP_4: "h", KEY
 func setup(game_screen: GameScreen) -> void:
 	screen = game_screen
 	screen.state.request_changed.connect(_on_request_ready)
+	get_window().focus_exited.connect(_cancel_pointer)
+	screen.state.hero_moved.connect(func(_from: Vector2i, _to: Vector2i) -> void: clear_hover())
+
+
+## A gesture can start only in unhandled input on the map, never on an
+## item, panel or the HUD. Track it here so a release over the UI ends a
+## drag without firing either a map click or an underlying button.
+func _input(event: InputEvent) -> void:
+	# A held object owns the gesture. Escape and a secondary click return
+	# it to its source, leaving both the dialog and the turn untouched.
+	if get_viewport().gui_is_dragging():
+		if event is InputEventKey and event.pressed:
+			if event.keycode == KEY_ESCAPE:
+				get_viewport().gui_cancel_drag()
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			get_viewport().gui_cancel_drag()
+			get_viewport().set_input_as_handled()
+		return
+	if _held_button == MOUSE_BUTTON_NONE:
+		return
+	if screen.dialogs.owns_input() or not can_use_map_actions() or event is InputEventKey or event is InputEventJoypadButton:
+		_cancel_pointer()
+	elif event is InputEventMouseMotion:
+		var offset: Vector2 = event.position - _press_at
+		if not _panning and offset.length() > 7.0:
+			_panning = true
+			clear_hover()
+			Input.set_default_cursor_shape(Input.CURSOR_DRAG)
+		if _panning:
+			screen.world.pan_to(_camera_start - offset / screen.world.camera.zoom)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var walk: bool = not event.pressed and event.button_index == _held_button and _held_button == MOUSE_BUTTON_LEFT \
+			and not _panning and _press_at.distance_to(event.position) <= 7.0
+		_cancel_pointer()
+		if walk:
+			click_cell(_pressed_cell)
+		get_viewport().set_input_as_handled()
+
+
+func _cancel_pointer() -> void:
+	if _panning:
+		Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+	_held_button = MOUSE_BUTTON_NONE
+	_panning = false
+
+
+func _exit_tree() -> void:
+	_cancel_pointer()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -41,6 +96,21 @@ func _handle_key(event: InputEventKey) -> void:
 		screen.world.toggle_overview()
 		get_viewport().set_input_as_handled()
 		return
+	if keycode >= KEY_F3 and keycode < KEY_F3 + QuickItems.COUNT and not event.ctrl_pressed and not event.alt_pressed:
+		if not event.echo and not _count_pending and screen.state.is_waiting_for_command():
+			var index := int(keycode - KEY_F3)
+			var item := screen.quick_items.item_at(index)
+			if item.is_empty():
+				inspect_quick(index)
+			else:
+				use_quick(index, int(item.objectId), str(ItemActions.primary(item, screen.state).id))
+		get_viewport().set_input_as_handled()
+		return
+	if keycode == KEY_F8:
+		if not event.echo and can_use_map_actions():
+			open_ui("palette")
+		get_viewport().set_input_as_handled()
+		return
 	if keycode == KEY_F1:
 		open_ui("help")
 		get_viewport().set_input_as_handled()
@@ -59,7 +129,8 @@ func _handle_key(event: InputEventKey) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if keycode == KEY_ESCAPE and screen.state.is_waiting_for_command() and not _count_pending:
-		open_ui("game_menu")
+		if not back_to_hero():
+			open_ui("game_menu")
 		get_viewport().set_input_as_handled()
 		return
 	var text := key_to_nethack(event)
@@ -82,9 +153,8 @@ func _handle_key(event: InputEventKey) -> void:
 			_open_when_ready = "inventory"
 			return
 	if not _count_pending and screen.state.is_waiting_for_command() and text in ["*", "[", "=", "\"", "(", ")"]:
-		# NetHack's information lists: I (inventory by type) opens the
-		# inventory screen, whose tabs are the types; * and the worn-item
-		# keys ([ = " ( )) the equipment screen.
+		# The worn-item keys open gear. Uppercase I still reaches
+		# NetHack's inventory-by-type menu.
 		cancel_automation()
 		open_ui("equipment")
 		return
@@ -107,7 +177,9 @@ func _handle_key(event: InputEventKey) -> void:
 
 ## A count typed at the command prompt ("20s"): Esc must cancel it in
 ## NetHack rather than open the pause menu.
-var _count_pending := false
+var manual_count := -1
+var _count_pending: bool:
+	get: return manual_count >= 0
 var _open_when_ready := ""
 
 
@@ -123,14 +195,28 @@ func open_when_ready(name: String) -> void:
 
 
 func _note_count(text: String) -> void:
-	if screen.state.number_pad:
-		# Under number_pad digits move; counts start with n ("n20s").
-		_count_pending = text == "n" and screen.state.is_waiting_for_command() or (_count_pending and text.is_valid_int())
+	# get_count reads each digit as a new command prompt. Number pad
+	# movement keys count only after n. Match its erase keys and cap.
+	if screen.state.number_pad and text == "n" and not _count_pending and screen.state.is_waiting_for_command():
+		manual_count = 0
+	elif text.is_valid_int() and (_count_pending or (not screen.state.number_pad and screen.state.is_waiting_for_command())):
+		manual_count = mini(32767, maxi(0, manual_count) * 10 + int(text))
+	elif manual_count > 0 and text in [char(8), char(127)]:
+		manual_count = manual_count / 10
 	else:
-		_count_pending = text.is_valid_int() and (_count_pending or screen.state.is_waiting_for_command())
+		manual_count = -1
+
+
+## The engine already has the number. Finish it with just one key.
+func finish_count(key: String) -> void:
+	if _count_pending and screen.state.is_waiting_for_command() and key in ["s", ".", char(27)]:
+		manual_count = -1
+		screen.send_keys(key)
 
 
 func _on_request_ready(request: Dictionary) -> void:
+	_cancel_pointer()
+	clear_hover()
 	if str(request.get("kind", "")) == "command":
 		_typed_extcmd = false
 	if _open_when_ready != "" and str(request.get("kind", "")) == "command" and not screen.dialogs.owns_input():
@@ -192,12 +278,20 @@ static func key_to_nethack(event: InputEventKey) -> String:
 
 # --- mouse -----------------------------------------------------------------------
 
+func clear_hover() -> void:
+	_mouse_cell = Vector2i(-1, -1)
+	screen.world.set_hovered(_mouse_cell)
+	screen.hud.inspector.hide_card()
+
+
 func _handle_motion(event: InputEventMouseMotion) -> void:
+	if _count_pending:
+		return
 	var cell := screen.world.cell_at_screen(event.position)
 	if cell != _mouse_cell:
 		_mouse_cell = cell
 		screen.world.set_hovered(cell)
-	if MapModel.in_bounds(cell) and screen.state.map.is_explored(cell):
+	if screen.state.map.can_point_at(cell):
 		screen.hud.inspector.show_cell(cell, event.position)
 	else:
 		screen.hud.inspector.hide_card()
@@ -211,13 +305,36 @@ func _handle_button(event: InputEventMouseButton) -> void:
 			screen.world.zoom_in()
 		MOUSE_BUTTON_WHEEL_DOWN:
 			screen.world.zoom_out()
-		MOUSE_BUTTON_LEFT:
-			click_cell(screen.world.cell_at_screen(event.position))
+		MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE:
+			if can_use_map_actions():
+				_held_button = event.button_index
+				_press_at = event.position
+				_pressed_cell = screen.world.cell_at_screen(_press_at)
+				_camera_start = screen.world.camera.get_screen_center_position()
+			elif event.button_index == MOUSE_BUTTON_LEFT and not _count_pending:
+				click_cell(screen.world.cell_at_screen(event.position))
 		MOUSE_BUTTON_RIGHT:
 			var cell := screen.world.cell_at_screen(event.position)
-			if MapModel.in_bounds(cell) and screen.state.map.is_explored(cell):
+			if screen.state.request.get("kind") in ["direction", "map_target"]:
+				cancel_automation()
+				screen.send_keycode(27)
+			elif can_use_map_actions() and screen.state.map.can_point_at(cell):
 				screen.dialogs.open_context_menu(cell, event.position)
 	get_viewport().set_input_as_handled()
+
+
+func back_to_hero() -> bool:
+	if move_mode != "walk":
+		move_mode = "walk"
+	elif screen.world.away_from_hero():
+		screen.world.center_hero()
+	else:
+		return false
+	return true
+
+
+func can_use_map_actions() -> bool:
+	return screen.state.is_waiting_for_command() and not _count_pending and not _equipment_running and not _sequence_running
 
 
 ## Left-click on the map: move, attack or travel when the game wants a
@@ -227,13 +344,15 @@ func click_cell(cell: Vector2i) -> void:
 		return
 	var request := screen.state.request
 	var kind := str(request.get("kind", ""))
-	if kind == "command" and not screen.state.is_waiting_for_command():
+	if kind == "command" and not can_use_map_actions():
 		return  # sent something a moment ago; NetHack hasn't read it yet
 	match kind:
 		"command":
 			if cell == screen.state.map.hero:
+				if can_use_map_actions():
+					screen.dialogs.open_context_menu(cell, screen.world.screen_of_cell(cell))
 				return
-			if not screen.state.map.is_explored(cell):
+			if not screen.state.map.can_point_at(cell):
 				return
 			var delta := cell - screen.state.map.hero
 			if absi(delta.x) <= 1 and absi(delta.y) <= 1:
@@ -243,6 +362,14 @@ func click_cell(cell: Vector2i) -> void:
 			if move_mode != "walk":
 				_move_with_mode(delta)
 				return
+			# A plain click on a known closed door always asks to open it.
+			# NetHack's generic mouse shortcut can kick a locked door instead.
+			var intent := CellActions.click_intent(screen.state, cell)
+			# Unknown terrain gets an ordinary direction key. An assisted
+			# map click could act on something the hero cannot see.
+			if intent.id in ["open", "chat", "pay", "feel"]:
+				run_cell_action(cell, intent)
+				return
 			screen.send_map_click(cell)
 		"map_target":
 			screen.state.note_target(cell)
@@ -251,16 +378,21 @@ func click_cell(cell: Vector2i) -> void:
 			# Any click picks the direction it lies in, so a zap or throw can
 			# be aimed at a creature further away.
 			var delta := cell - screen.state.map.hero
-			var dir := "."
-			if delta != Vector2i.ZERO:
-				var angle := snappedf(Vector2(delta).angle(), PI / 4.0)
-				dir = screen.state.direction_key(Vector2i(roundi(cos(angle)), roundi(sin(angle))))
-			if dir != "" and not screen.state.offers_direction(str(screen.state.request.get("query", "")), dir):
-				# NetHack listed the directions that work ("[>]"): a click
-				# elsewhere would only waste the turn.
-				screen.hud.feed.flash_notice("Not that way: this only works toward %s." % _direction_words(screen.state.offered_directions(str(screen.state.request.get("query", "")))))
-			elif dir != "":
-				screen.send_keys(dir)
+			var dir := "." if delta == Vector2i.ZERO else screen.state.direction_key(aim_step(delta))
+			answer_direction(dir)
+
+
+## The mouse and controller should offer exactly what NetHack lists.
+## Classic keyboard answers still go to NetHack unchanged.
+func answer_direction(key: String) -> void:
+	if key == "" or screen.state.request.get("kind") != "direction" or screen.state.answer_pending:
+		return
+	var query := str(screen.state.request.get("query", ""))
+	if not screen.state.offers_direction(query, key):
+		screen.hud.feed.flash_notice("Choose %s." % _direction_words(screen.state.offered_directions(query)))
+		return
+	screen.state.answer_pending = true
+	screen.send_keys(key)
 
 
 ## "[yulnjbh>]" as words: "down", "north, east or down"...
@@ -289,21 +421,32 @@ signal move_mode_changed(mode: String)
 var move_mode := "walk":
 	set(value):
 		move_mode = value
+		clear_hover()
 		move_mode_changed.emit(value)
 
 
-func _move_with_mode(delta: Vector2i) -> void:
+static func aim_step(delta: Vector2i) -> Vector2i:
+	if delta == Vector2i.ZERO:
+		return Vector2i.ZERO
 	var angle := snappedf(Vector2(delta).angle(), PI / 4.0)
-	var step := Vector2i(roundi(cos(angle)), roundi(sin(angle)))
+	return Vector2i(roundi(cos(angle)), roundi(sin(angle)))
+
+
+func _move_with_mode(delta: Vector2i) -> void:
+	var step := aim_step(delta)
 	var dir := screen.state.direction_key(step)
 	if dir == "":
 		return
 	if move_mode == "fight":
-		move_mode = "walk"
 		if absi(delta.x) > 1 or absi(delta.y) > 1:
-			screen.hud.feed.flash_notice("Fight works on a neighbouring square.")
+			screen.hud.feed.flash_notice("Choose a neighboring square or press Esc to cancel.")
 			return
-		send_command("F" + dir)
+		move_mode = "walk"
+		var target := screen.state.map.cell(screen.state.map.hero + delta)
+		if CellActions.is_friendly(target):
+			screen.dialogs.confirm_action({"id": "attack", "label": "Attack", "danger": "serious"}, send_command.bind("F" + dir))
+		else:
+			send_command("F" + dir)
 	else:
 		# Rush: a capital vi key, or G + digit under number_pad.
 		send_command(("G" + dir) if screen.state.number_pad else dir.to_upper())
@@ -323,6 +466,156 @@ func send_command(keys: String) -> bool:
 ## NetHack wants the count after n ("n20s").
 func send_counted(count: int, keys: String) -> bool:
 	return send_command(screen.state.count_prefix(count) + keys)
+
+
+## Pick only a stack that is still under the hero. NetHack itself handles
+## shops, weight limits, partial pickups, and any intermediate questions.
+func pickup_stack(id: int, after := Callable()) -> bool:
+	if id <= 0 or not can_use_map_actions():
+		return false
+	var pile := screen.state.map.pile(screen.state.map.hero)
+	if not pile.any(func(i: Dictionary) -> bool: return int(i.get("objectId", 0)) == id):
+		return false
+	var steps := [{"kind": "menu", "pick_ids": [id]}] if pile.size() > 1 else []
+	return send_sequence(",", steps, Callable(), after)
+
+
+func take_from_hud(id: int, shortcut := -1) -> void:
+	if screen.dialogs.owns_input():
+		return
+	pickup_stack(id, _after_pickup.bind(id, shortcut, screen.state.map.hero))
+
+
+func _after_pickup(ok: bool, id: int, shortcut: int, cell: Vector2i) -> void:
+	if not ok or shortcut < 0 or cell != screen.state.map.hero:
+		return
+	var item := screen.quick_items.find_item(id)
+	if not item.is_empty():
+		screen.quick_items.assign(shortcut, id)
+		screen.hud.feed.flash_notice("Pinned %s to quick slot %d." % [ItemText.card_name(item), shortcut + 1])
+	elif not screen.state.map.pile(cell).any(func(i: Dictionary) -> bool: return int(i.get("objectId", 0)) == id):
+		screen.hud.feed.flash_notice("The stack changed. Open Inventory to pin it.")
+
+
+## Mouse shortcuts and the pack use the same action list and the same
+## guarded command path. Re-read it after a confirmation or a letter swap.
+func inspect_quick(index: int) -> void:
+	if not can_use_map_actions() or screen.dialogs.owns_input():
+		return
+	open_ui("inventory")
+	if screen.dialogs.active is InventoryScreen:
+		screen.dialogs.active.choose_quick(index)
+
+
+func use_quick(index: int, id: int, verb: String) -> void:
+	if not can_use_map_actions() or screen.dialogs.owns_input():
+		return
+	var item := screen.quick_items.item_at(index)
+	if item.is_empty() or int(item.get("objectId", 0)) != id:
+		return
+	var action := ItemActions.primary(item, screen.state)
+	if action.get("id") != verb:
+		return
+	screen.quick_items.last_used = index
+	screen.dialogs.confirm_action(action, execute_item.bind(id, verb))
+
+
+## A shortcut drop is deliberately more precise than a click on a
+## direction prompt. It must point along one of the eight rays of known
+## squares. Keep self-targeting and friendly fire on the manual path.
+func aim_obstacle(cell: Vector2i) -> String:
+	var map := screen.state.map
+	if not can_use_map_actions() or not MapModel.in_bounds(cell) or not map.is_explored(cell):
+		return "Aim at an explored square."
+	var delta := cell - map.hero
+	var step := aim_step(delta)
+	var distance := maxi(absi(delta.x), absi(delta.y))
+	if distance == 0:
+		return "You’re standing here."
+	if step * distance != delta:
+		return "Aim straight or diagonally."
+	for i in range(1, distance + 1):
+		var tile := map.hero + i * step
+		if not map.is_explored(tile):
+			return "Unexplored square in the way."
+		if CellActions.is_friendly(map.cell(tile)):
+			return "Friendly creature in this direction."
+	return ""
+
+
+func direction_name(step: Vector2i) -> String:
+	return _direction_words(screen.state.direction_key(step))
+
+
+func aim_quick(data: Dictionary, cell: Vector2i) -> void:
+	if screen.dialogs.owns_input():
+		return
+	if aim_obstacle(cell) != "":
+		return
+	var step := aim_step(cell - screen.state.map.hero)
+	var direction := screen.state.direction_key(step)
+	if step == Vector2i.ZERO or direction == "":
+		return
+	var item := screen.quick_items.item_at(int(data.quick_slot))
+	if item.is_empty() or int(item.objectId) != int(data.inventory_slot.objectId):
+		return
+	var action := ItemActions.primary(item, screen.state)
+	if action.get("id") != data.aim or not data.aim in ["zap", "throw", "fire"] or action.get("danger", "") != "":
+		return
+	var keys := str(action["keys"])
+	var answers := []
+	if keys.length() > 1:
+		answers.append({"kind": "item", "keys": keys.substr(1)})
+	answers.append({"kind": "direction", "keys": direction})
+	send_sequence(keys[0], answers)
+
+
+func execute_item(id: int, verb: String, amount := 0) -> bool:
+	if not screen.state.is_waiting_for_command():
+		return false
+	var item := screen.quick_items.find_item(id)
+	if item.is_empty():
+		return false
+	for action in ItemActions.for_item(item, screen.state):
+		if action.id != verb:
+			continue
+		var keys := str(action["keys"])
+		if verb == "drop" and amount > 0 and amount < int(item.get("quantity", 1)):
+			keys = "d" + str(amount) + keys.substr(1)
+		if verb in ["wear", "takeoff"]:
+			return change_armor(ArmorSlots.slot_for(item), id, verb == "takeoff")
+		if action.has("answers"):
+			return send_with_answers(keys, action.answers)
+		return send_item_command(keys)
+	return false
+
+
+## Each armor layer costs exactly the turns NetHack normally takes.
+## Give it a chance to refuse or interrupt every step.
+func change_armor(slot: String, item_id: int, remove_only := false) -> bool:
+	var steps := []
+	var covering := []
+	for layer in GearBoard.COVERED_BY.get(slot, []):
+		var outer := _worn_id(layer)
+		if outer > 0:
+			steps.append({"wear": false, "id": outer})
+			covering.push_front({"wear": true, "id": outer})
+	var current := _worn_id(slot)
+	if remove_only and current != item_id:
+		return false
+	if current > 0:
+		steps.append({"wear": false, "id": current})
+	if not remove_only:
+		steps.append({"wear": true, "id": item_id})
+	steps.append_array(covering)
+	return run_equipment_steps(steps)
+
+
+func _worn_id(slot: String) -> int:
+	for item in screen.state.inventory:
+		if GearBoard.slot_of(item) == slot:
+			return int(item.get("objectId", 0))
+	return 0
 
 
 ## Makes an item the alternate weapon while keeping the weapon in hand.
@@ -541,6 +834,7 @@ func _finish_sequence(ok: bool) -> void:
 ## result then ends with "*"). "" when nothing in the menu fits.
 static func _pick_rows(step: Dictionary, request: Dictionary) -> String:
 	var ids: Array = step.get("pick_ids", [])
+	var amounts: Dictionary = step.get("amounts", {})
 	var text := str(step.get("pick_text", "")).to_lower()
 	var keys := ""
 	var all_types := ""
@@ -551,7 +845,10 @@ static func _pick_rows(step: Dictionary, request: Dictionary) -> String:
 		if selector <= 0:
 			continue
 		var row_text := str(row.get("text", "")).to_lower()
-		if (not ids.is_empty() and ids.has(int(row.get("objectId", 0)))) or (text != "" and row_text.contains(text)):
+		var id := int(row.get("objectId", 0))
+		if (not ids.is_empty() and ids.has(id)) or (text != "" and row_text.contains(text)):
+			if int(amounts.get(id, 0)) > 0:
+				keys += str(int(amounts[id]))
 			keys += char(selector)
 		elif row_text.contains("all types"):
 			all_types = char(selector)
@@ -601,7 +898,7 @@ func will_answer(request: Dictionary) -> bool:
 	if _sequence_running and not _sequence.is_empty() and _step_matches(_sequence[0], request):
 		return true
 	var kind := str(request.get("kind", ""))
-	return _equipment_running and _equipment_letter != "" and kind == "yn" and str(request.get("choices", "")) == ""
+	return _equipment_running and _equipment_letter != "" and _step_matches({"kind": "item"}, request)
 
 
 ## An item command ("Ta", "d2a", "#adjust\na", "#name\nia"): see send_sequence.
@@ -649,6 +946,8 @@ func run_cell_action(cell: Vector2i, action: Dictionary) -> void:
 		"look":
 			if send_command(";"):
 				screen.dialogs.pending_target = cell
+		"inventory":
+			open_ui("inventory")
 		"loot":
 			screen.dialogs.open_container()
 		"pickup":

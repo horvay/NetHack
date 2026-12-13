@@ -1,52 +1,60 @@
 class_name SavePicker
 extends ModalCard
-## Lists every saved hero to continue.
+## Resume and deletion have separate targets. Only the confirmation can
+## delete a save. A failed deletion leaves the hero in the list.
 
 var _on_pick: Callable
-## Called after a save file was deleted (the title screen rebuilds).
 var on_deleted: Callable
 
 
 func setup(saves: Array[Dictionary], on_pick: Callable) -> void:
 	_on_pick = on_pick
-	card_width = 620.0
-	set_title("Saved heroes")
-	var resolver := TileResolver.shared()
+	card_width = 700
+	set_title("Saved heroes", "Choose a hero to continue their adventure.")
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 8)
+	scroll_body(list, mini(540, 94 * saves.size()))
 	for save in saves:
-		var character: Dictionary = save.character
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 14)
+		list.add_child(row)
 		var button := Button.new()
-		button.custom_minimum_size = Vector2(0, 64)
+		button.custom_minimum_size.y = 86
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		button.icon = resolver.texture(resolver.player_avatar_id(character))
-		button.add_theme_constant_override("icon_max_width", 48)
-		var role: String = CharacterOptions.ROLES.get(character.get("role", ""), {}).get("label", "adventurer")
-		button.text = "%s the %s   ·   saved %s" % [save.name, role, SaveCatalog.when(int(save.modified))]
+		var role: String = CharacterOptions.ROLES.get(save.character.get("role", ""), {}).get("label", "Adventurer")
+		button.text = "%s the %s\nSaved %s" % [save.name, role, SaveCatalog.when(int(save.modified))]
+		button.tooltip_text = "Continue as %s" % save.name
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UiTheme.icon_button(button, TileResolver.shared().player_avatar_id(save.character), 60)
 		button.pressed.connect(func() -> void:
 			close()
 			_on_pick.call(save))
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
 		row.add_child(button)
 		var delete := Button.new()
 		delete.text = "Delete"
-		delete.custom_minimum_size = Vector2(96, 64)
+		delete.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		delete.custom_minimum_size = Vector2(100, 48)
 		delete.add_theme_color_override("font_color", UiTheme.BAD)
-		delete.tooltip_text = "Delete this saved game for good"
-		delete.pressed.connect(_confirm_delete.bind(save, row))
+		delete.tooltip_text = "Permanently delete %s’s saved game" % save.name
+		delete.pressed.connect(_confirm_delete.bind(save, button))
 		row.add_child(delete)
-		body.add_child(row)
 	add_footer_button("Cancel  Esc", close)
 
 
-func _confirm_delete(save: Dictionary, row: Control) -> void:
+func _confirm_delete(save: Dictionary, resume: Button) -> void:
 	var confirm := ConfirmDialog.new()
-	confirm.setup("Delete %s?" % save.name, "The saved game is removed for good. This can't be undone.", "Delete", func() -> void:
-		DirAccess.remove_absolute(str(save.path))
-		row.queue_free()
+	confirm.setup("Delete %s?" % save.name, "This permanently removes the saved game.", "Delete", func() -> void:
+		if DirAccess.remove_absolute(str(save.path)) != OK:
+			subtitle_label.text = "Couldn’t delete this save. The file may be in use."
+			return
+		close()
 		if on_deleted.is_valid():
 			on_deleted.call())
-	add_child(confirm)
+	# Like checkpoint confirmations, this is the top card on the title.
+	# Esc and pad B dismiss it without also closing the picker underneath.
+	confirm.closed.connect(resume.grab_focus)
+	get_parent().add_child(confirm)
 
 
 func handle_key(event: InputEventKey) -> bool:

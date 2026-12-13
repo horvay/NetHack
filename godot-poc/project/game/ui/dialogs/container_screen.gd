@@ -6,7 +6,7 @@ extends ModalCard
 ## selection). A container moves one stack or several by one direct
 ## transfer (one turn); the floor moves one by a direct ground transfer and
 ## several through NetHack's own , or D in one turn, the rows picked by
-## objectId. Partial stacks use NetHack's own menus.
+## objectId. A count on a floor row uses a counted NetHack selection.
 
 const ROW_HEIGHT := 50
 
@@ -16,13 +16,19 @@ var session_id := ""
 var contents: Array = []
 var _left: VBoxContainer
 var _right: VBoxContainer
-var _left_title: Label
+var _heading_counts := {}
+var _load_label: Label
+var _amounts := {}
+var _can_split := false
+var _instructions := ""
+var _row_capacity := 5
+var _classic_button: Button
 var _status: Label
 var _move_out: Button
 var _move_in: Button
 var _selected_out: Dictionary = {}
 var _selected_in: Dictionary = {}
-var _queue: Array = []
+var _queue: Array[Dictionary] = []
 var _busy := false
 ## Pane frames by the move that drops into them, lit up during a drag.
 var _frames := {}
@@ -32,7 +38,7 @@ var source := "container"
 var OUT := "container-to-inventory"
 var IN := "inventory-to-container"
 var _cell := Vector2i(-1, -1)
-var _current: Array = []
+var _current := {}
 var _take_all_button: Button
 
 
@@ -55,28 +61,44 @@ func setup(game_screen: GameScreen, p_container: Dictionary, snapshot: Dictionar
 	set_meta("keep_under_requests", true)
 	container = p_container
 	session_id = p_session
-	card_width = 1240.0
+	card_width = minf(1240, screen.get_viewport().get_visible_rect().size.x - 48)
+	# Room for all items on one side. Keep the targets still during a move.
+	_row_capacity = clampi(snapshot.get("items", []).size() + screen.state.inventory.size(), 5, 9)
 	var name := str(container.get("displayName", "container"))
 	var heading := "Pick up and drop" if source == "ground" else name.substr(0, 1).to_upper() + name.substr(1)
-	set_title(heading, "Select items (or type a pack letter), then move them across. Double-click or drag one across to move it right away.")
+	set_title(heading)
+	_instructions = "Drag across or double-click to move. Click to select several stacks."
+	# Older cores only understand whole stacks and silently ignore extra
+	# fields. Offer counts only when the snapshot advertises support.
+	_can_split = source == "ground" or snapshot.get("supportsItemCounts", false)
+	if _can_split:
+		_instructions += " Use − and + to split a stack."
+	else:
+		_instructions += " Use the Loot menu for smaller amounts."
 	var panes := HBoxContainer.new()
-	panes.add_theme_constant_override("separation", 16)
+	panes.add_theme_constant_override("separation", 18)
+	panes.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_child(panes)
-	_left_title = Label.new()
-	_left = _pane(panes, _left_title, IN)
-	var right_title := Label.new()
-	right_title.text = "YOUR PACK"
-	_right = _pane(panes, right_title, OUT)
-	_status = Label.new()
-	_status.theme_type_variation = "CaptionLabel"
+	_left = _pane(panes, "At your feet" if source == "ground" else "Contents", IN)
+	_right = _pane(panes, "Your pack", OUT)
+	_status = UiTheme.caption("", UiTheme.INK_DIM, 17)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	footer.add_child(_status)
-	add_footer_button("Partial stacks…", _classic)
-	_take_all_button = add_footer_button("Pick up all" if source == "ground" else "Take all", _take_all)
+	body.add_child(_status)
 	_move_out = add_footer_button(_verb_out(), _take_selected, true)
+	UiTheme.accent_button(_move_out, UiTheme.TEAL)
+	_take_all_button = add_footer_button("Pick up all" if source == "ground" else "Take all", _take_all)
+	var space := Control.new()
+	space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(space)
 	_move_in = add_footer_button(_verb_in(), _put_selected, true)
+	_classic_button = add_footer_button("Pickup menu…" if source == "ground" else "Loot menu…", _classic)
+	if source == "container":
+		_classic_button.tooltip_text = "Reopen this container with NetHack’s full loot menu."
 	var close_button := add_footer_button("Close  Esc", close)
 	set_meta("safe_focus", close_button)
+	resized.connect(_fit)
 	screen.state.container_contents.connect(_on_contents)
 	screen.state.inventory_changed.connect(_on_world_changed)
 	screen.state.pile_changed.connect(func(_cell: Vector2i) -> void: _on_world_changed())
@@ -91,27 +113,64 @@ func setup(game_screen: GameScreen, p_container: Dictionary, snapshot: Dictionar
 	_apply_snapshot(snapshot)
 
 
-## drops: the move that dropping onto this pane makes.
-func _pane(parent: HBoxContainer, title: Label, drops: String) -> VBoxContainer:
+func _ready() -> void:
+	super()
+	_fit()
+
+
+func _fit() -> void:
+	var view := get_viewport_rect().size
+	card_width = minf(1240, view.x - 48)
+	card.custom_minimum_size = Vector2(card_width, minf(240 + _row_capacity * (ROW_HEIGHT + 4), view.y - 48))
+	title_label.custom_minimum_size.x = card_width - 40
+	card.reset_size()
+
+
+## The frame, rows and empty space are all real drop targets.
+func _pane(parent: HBoxContainer, title: String, drops: String) -> VBoxContainer:
 	var column := VBoxContainer.new()
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(column)
-	title.add_theme_font_override("font", UiTheme.heading_font())
-	title.add_theme_font_size_override("font_size", 16)
-	title.add_theme_color_override("font_color", UiTheme.GOLD)
-	column.add_child(title)
+	var heading := HBoxContainer.new()
+	heading.add_theme_constant_override("separation", 10)
+	column.add_child(heading)
+	var art := TextureRect.new()
+	art.custom_minimum_size = Vector2(34, 34)
+	var icon := "sack"
+	if drops == IN:
+		if source == "ground":
+			icon = "pickup-action-icon"
+		else:
+			var name := str(container.get("displayName", "")).to_lower()
+			icon = "sack" if name.contains("bag") or name.contains("sack") else "chest"
+	art.texture = TileResolver.shared().texture(icon)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	heading.add_child(art)
+	heading.add_child(UiTheme.section(title))
+	if drops == OUT:
+		_load_label = UiTheme.caption("", UiTheme.WARN)
+		heading.add_child(_load_label)
+	var number := UiTheme.caption("")
+	number.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	heading.add_child(number)
+	_heading_counts[drops] = number
 	var frame := PanelContainer.new()
-	frame.add_theme_stylebox_override("panel", UiTheme.panel_style(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 8, 2, 0))
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.add_theme_stylebox_override("panel", UiTheme.inset_style(8))
+	frame.set_drag_forwarding(Callable(), _can_drop.bind(drops), _drop)
 	_frames[drops] = frame
 	column.add_child(frame)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(580, 520)
 	scroll.set_drag_forwarding(Callable(), _can_drop.bind(drops), _drop)
 	frame.add_child(scroll)
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation", 2)
+	list.add_theme_constant_override("separation", 4)
+	list.set_drag_forwarding(Callable(), _can_drop.bind(drops), _drop)
 	scroll.add_child(list)
 	return list
 
@@ -165,7 +224,7 @@ func _render_now() -> void:
 	if not is_instance_valid(self) or is_queued_for_deletion():
 		return
 	renders += 1
-	_left_title.text = "ON THE FLOOR" if source == "ground" else "IN THE %s" % str(container.get("displayName", "container")).to_upper().trim_prefix("A ").trim_prefix("AN ")
+	_load_label.text = screen.state.status.encumbrance()
 	_fill(_left, contents, _selected_out, OUT)
 	# (A carried container isn't offered for putting into itself.)
 	var box_id := int(container.get("objectId", -1)) if source == "container" else -1
@@ -175,21 +234,47 @@ func _render_now() -> void:
 		return int(i.get("objectId", 0)) != box_id and not (ItemText.is_worn_gear(i) if source == "container" else ItemText.is_worn(i)))
 	_fill(_right, offered, _selected_in, IN)
 	if contents.is_empty():
-		var empty := Label.new()
-		empty.text = "Nothing here." if source == "ground" else "Empty."
-		empty.theme_type_variation = "CaptionLabel"
-		_left.add_child(empty)
-	if _right.get_child_count() == 0:
-		var none := Label.new()
+		_empty(_left, "Drag here to drop an item." if source == "ground" else "Drag an item here to put it inside.")
+	if offered.is_empty():
 		var carrying := screen.state.inventory.any(func(i: Dictionary) -> bool: return int(i.get("objectId", 0)) != box_id)
-		none.text = ("Nothing to %s (what you wear stays on you)." if carrying else "Nothing to %s.") % ("drop" if source == "ground" else "put in")
-		none.theme_type_variation = "CaptionLabel"
-		_right.add_child(none)
+		_empty(_right, "Remove equipped gear to move it." if carrying else "Drag an item here to take it.")
+	_refresh_actions()
+
+
+func _empty(list: VBoxContainer, hint: String) -> void:
+	var text := UiTheme.caption(hint, UiTheme.INK_DIM, 18)
+	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	text.custom_minimum_size.y = 104
+	list.add_child(text)
+
+
+func _refresh_actions() -> void:
 	_move_out.disabled = _selected_out.is_empty() or _busy
 	_take_all_button.disabled = contents.is_empty() or _busy
 	_move_in.disabled = _selected_in.is_empty() or _busy
-	_move_out.text = "%s %d" % [_verb_out(), _selected_out.size()] if not _selected_out.is_empty() else _verb_out()
-	_move_in.text = "%s %d" % [_verb_in(), _selected_in.size()] if not _selected_in.is_empty() else _verb_in()
+	_classic_button.disabled = _busy or (source == "ground" and contents.is_empty())
+	_move_out.text = _move_label(_verb_out(), _selected_out)
+	_move_in.text = _move_label(_verb_in(), _selected_in)
+	_count_heading(OUT, _right, _selected_in)
+	_count_heading(IN, _left, _selected_out)
+	if _status.text.is_empty():
+		_status.text = _instructions
+	_status.add_theme_color_override("font_color", UiTheme.INK_DIM if _status.text == _instructions else UiTheme.WARN)
+
+
+func _move_label(verb: String, selection: Dictionary) -> String:
+	if selection.size() > 1:
+		return "%s %d stacks" % [verb, selection.size()]
+	if selection.size() == 1 and _amounts.has(selection.keys()[0]):
+		return "%s %d" % [verb, _amounts[selection.keys()[0]]]
+	return verb
+
+
+func _count_heading(side: String, list: VBoxContainer, selection: Dictionary) -> void:
+	var count := list.get_child_count() if list.get_child_count() > 0 and list.get_child(0) is ItemRow else 0
+	var number: Label = _heading_counts[side]
+	number.text = "%d selected" % selection.size() if not selection.is_empty() else "%d %s" % [count, "stack" if count == 1 else "stacks"]
+	number.add_theme_color_override("font_color", UiTheme.TEAL if not selection.is_empty() else UiTheme.INK_DIM)
 
 
 func _fill(list: VBoxContainer, items: Array, selected: Dictionary, direction: String) -> void:
@@ -201,32 +286,56 @@ func _fill(list: VBoxContainer, items: Array, selected: Dictionary, direction: S
 	for id in selected.keys():
 		if not present.has(id):
 			selected.erase(id)
+			_amounts.erase(id)
 	for item in items:
 		var id := int(item.get("objectId", 0))
 		var row := ItemRow.new()
 		if item.has("selector"):
 			row.setup_item(item, screen.state)
 		else:
-			row.setup_menu_entry({"text": str(item.get("displayName", "")), "glyph": item.get("glyph", -1), "glyphChar": item.get("glyphChar", -1),
-				"semanticKind": item.get("semanticKind", "object"), "semanticName": item.get("semanticName", ""),
-				"semanticKnown": item.get("semanticKnown", true), "semanticAppearance": item.get("semanticAppearance", ""),
-				"knownFields": item.get("knownFields", {})})
+			var entry: Dictionary = item.duplicate()
+			entry["text"] = ItemText.display_name(item)
+			row.setup_menu_entry(entry)
+		row.tooltip_text = ItemText.display_name(item)
 		row.custom_minimum_size = Vector2(0, ROW_HEIGHT)
+		row.wrap_name()
+		row.mouse_default_cursor_shape = Control.CURSOR_DRAG
 		row.set_checkable(true)
 		row.selected = selected.has(id)
-		row.pressed.connect(func() -> void:
-			if selected.has(id):
-				selected.erase(id)
-			else:
+		row.disabled = _busy
+		var quantity := int(item.get("quantity", 1))
+		if int(_amounts.get(id, 0)) >= quantity:
+			_amounts.erase(id)
+		if _can_split and quantity > 1:
+			row.always_show_quantity = true
+			row.set_stack(quantity)
+			row.quantity_spin.value = int(_amounts.get(id, quantity))
+			row.quantity_spin.value_changed.connect(func(amount: int) -> void:
+				if amount < quantity:
+					_amounts[id] = amount
+				else:
+					_amounts.erase(id)
 				selected[id] = true
-			_render())
-		row.set_drag_forwarding(_drag_rows.bind(str(item.get("displayName", ItemText.short_name(item) if item.has("selector") else "")), direction, id, selected), _can_drop.bind(_other(direction)), _drop)
+				row.selected = true
+				_refresh_actions())
+		row.pressed.connect(func() -> void:
+			if not _busy:
+				_toggle(row, selected, id))
+		row.set_drag_forwarding(_drag_rows.bind(item, direction, id, selected), _can_drop.bind(_other(direction)), _drop)
 		row.gui_input.connect(func(event: InputEvent) -> void:
-			if event is InputEventMouseButton and event.double_click and not _busy:
-				selected.erase(id)
-				_enqueue([[direction, id]])
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.double_click and event.pressed and not _busy:
+				_transfer(direction, [id])
 				row.accept_event())
 		list.add_child(row)
+
+
+func _toggle(row: ItemRow, selected: Dictionary, id: int) -> void:
+	if selected.has(id):
+		selected.erase(id)
+	else:
+		selected[id] = true
+	row.selected = selected.has(id)
+	_refresh_actions()
 
 
 func _other(direction: String) -> String:
@@ -234,17 +343,14 @@ func _other(direction: String) -> String:
 
 
 ## Dragging a row carries it, or the whole selection when it is selected.
-func _drag_rows(_at: Vector2, label: String, direction: String, id: int, selected: Dictionary) -> Variant:
+func _drag_rows(_at: Vector2, item: Dictionary, direction: String, id: int, selected: Dictionary) -> Variant:
 	if _busy:
 		return null
 	var ids: Array = selected.keys() if selected.has(id) else [id]
-	var preview := Label.new()
-	preview.text = label if ids.size() == 1 else "%d items" % ids.size()
-	preview.add_theme_font_override("font", UiTheme.bold_font())
-	preview.add_theme_font_size_override("font_size", 18)
-	preview.add_theme_color_override("font_color", UiTheme.GOLD)
-	preview.add_theme_stylebox_override("normal", UiTheme.panel_style(Color(0.06, 0.06, 0.09, 0.95), Color(UiTheme.GOLD, 0.6), 8, 1, 12))
-	set_drag_preview(preview)
+	var label := ""
+	if ids.size() == 1 and _amounts.has(id):
+		label = "%d of %s" % [_amounts[id], ItemText.short_name(item)]
+	set_drag_preview(UiTheme.drag_preview(item, screen.state, ids.size(), label))
 	return {"nh_container_move": direction, "ids": ids}
 
 
@@ -253,11 +359,7 @@ func _can_drop(_at: Vector2, data: Variant, drops: String) -> bool:
 
 
 func _drop(_at: Vector2, data: Variant) -> void:
-	var direction := str(data.nh_container_move)
-	var selected := _selected_out if direction == OUT else _selected_in
-	for id in data.ids:
-		selected.erase(id)
-	_enqueue((data.ids as Array).map(func(id: int) -> Array: return [direction, id]))
+	_transfer(str(data.nh_container_move), data.ids)
 
 
 func _notification(what: int) -> void:
@@ -266,64 +368,76 @@ func _notification(what: int) -> void:
 		for drops in _frames:
 			var lit: bool = data is Dictionary and str(data.get("nh_container_move", "")) == drops
 			var style := (_frames[drops] as PanelContainer).get_theme_stylebox("panel") as StyleBoxFlat
-			style.border_color = Color(UiTheme.GOLD, 0.7) if lit else Color(0, 0, 0, 0)
-			style.bg_color = Color(UiTheme.GOLD, 0.05) if lit else Color(0, 0, 0, 0)
+			style.border_color = UiTheme.TEAL if lit else Color("32444d")
+			style.bg_color = Color("133334") if lit else UiTheme.WELL
 
 
 func _take_selected() -> void:
-	_enqueue(_selected_out.keys().map(func(id: int) -> Array: return [OUT, id]))
-	_selected_out.clear()
+	_transfer(OUT, _selected_out.keys())
 
 
 func _put_selected() -> void:
-	_enqueue(_selected_in.keys().map(func(id: int) -> Array: return [IN, id]))
-	_selected_in.clear()
+	_transfer(IN, _selected_in.keys())
 
 
 func _take_all() -> void:
-	_enqueue(contents.map(func(item: Dictionary) -> Array: return [OUT, int(item.get("objectId", 0))]))
+	_transfer(OUT, contents.map(func(item: Dictionary) -> int: return int(item.get("objectId", 0))), true)
 
 
-func _enqueue(moves: Array) -> void:
-	# Several stacks one way move in one turn, as NetHack's own menus move
-	# them: the floor through NetHack's , or D; a container through one
-	# direct transfer carrying every id (never reopening it, so a cursed
-	# bag's losses stay one roll per open, as in tty).
-	if moves.size() >= 2 and moves.all(func(m: Array) -> bool: return m[0] == moves[0][0]) and _queue.is_empty() and not _busy:
-		var ids: Array = moves.map(func(m: Array) -> int: return int(m[1]))
-		if source == "ground":
-			_batch(str(moves[0][0]), ids)
-		else:
-			# (The bridge takes 257 stacks a command: a bigger stash goes in
-			# a few.)
-			for start in range(0, ids.size(), 257):
-				var part: Array = ids.slice(start, start + 257)
-				_queue.append([moves[0][0], part[0], part.slice(1)])
-			_next()
+func _transfer(direction: String, ids: Array, take_all := false) -> void:
+	if _busy or ids.is_empty() or not screen.state.is_waiting_for_command():
 		return
-	_queue.append_array(moves)
+	var selected := _selected_out if direction == OUT else _selected_in
+	var amounts := {}
+	for id in ids:
+		selected.erase(id)
+		if not take_all and _amounts.has(id):
+			amounts[id] = _amounts[id]
+		_amounts.erase(id)
+	if source == "ground" and (ids.size() > 1 or not amounts.is_empty()):
+		_batch(direction, ids, amounts)
+		return
+	# A carried or open container moves a whole group in the same
+	# interaction. Reopening it could cause another cursed bag roll.
+	if source == "ground":
+		_queue.append({"direction": direction, "item_id": ids[0]})
+	else:
+		# An explicit amount on any row requires a positive count on
+		# every selected row, in selection order, including whole stacks.
+		var counts := {}
+		if not amounts.is_empty():
+			for item in contents if direction == OUT else screen.state.inventory:
+				var id := int(item.get("objectId", 0))
+				counts[id] = int(amounts.get(id, item.get("quantity", 1)))
+		# The native transfer holds up to 257 object IDs per request.
+		for start in range(0, ids.size(), 257):
+			var part: Array = ids.slice(start, start + 257)
+			var quantities: Array = []
+			if not amounts.is_empty():
+				quantities = part.map(func(id: int) -> int: return counts.get(id, 0))
+			_queue.append({"direction": direction, "item_id": part[0], "more_ids": part.slice(1), "counts": quantities})
 	_next()
 
 
-var _batch_running := false
-
-
-## One NetHack command for several floor stacks: , or D, with the rows
-## picked by objectId when NetHack's menus come.
-func _batch(direction: String, ids: Array) -> void:
-	if not screen.state.is_waiting_for_command():
-		return
-	var steps: Array = []
-	var first := ""
-	# (The floor only: containers move several stacks by one direct transfer.)
-	first = "," if direction == OUT else "D"
-	steps = [{"kind": "menu", "pick_ids": ids}]
-	_batch_running = true
+## A single floor stack is auto-selected by NetHack. In that case
+## put the count before the command, never after the skipped menu.
+func _batch(direction: String, ids: Array, amounts: Dictionary) -> void:
+	var first := "," if direction == OUT else "D"
+	var steps: Array = [{"kind": "menu", "pick_ids": ids, "amounts": amounts}]
+	if direction == OUT and contents.size() == 1 and amounts.has(ids[0]):
+		first = screen.state.count_prefix(int(amounts[ids[0]])) + ","
+		steps.clear()
+	var remaining := {}
+	for item in contents if direction == OUT else screen.state.inventory:
+		var id := int(item.get("objectId", 0))
+		if amounts.has(id):
+			remaining[id] = int(item.get("quantity", 1)) - int(amounts[id])
 	_busy = true
-	_batch_check = {"direction": direction, "ids": ids, "serial": screen.state.messages.serial, "declined": []}
-	_status.text = "Moving %d stacks…" % ids.size()
+	_batch_check = {"direction": direction, "ids": ids, "remaining": remaining, "serial": screen.state.messages.serial, "declined": []}
+	_status.text = "Moving…"
 	_render()
-	screen.input_router.send_sequence(first, steps, _batch_done.bind(direction, ids), _batch_ended)
+	if not screen.input_router.send_sequence(first, steps, _batch_done, _batch_ended):
+		_batch_ended(false)
 
 
 ## However the batch ended; not ok = NetHack's menus didn't offer what we
@@ -331,20 +445,18 @@ func _batch(direction: String, ids: Array) -> void:
 func _batch_ended(ok: bool) -> void:
 	if not is_instance_valid(self) or is_queued_for_deletion():
 		return
-	_batch_running = false
 	_busy = false
 	if not ok:
 		_batch_check = {}
-		_status.text = "NetHack didn't move those as asked: use Partial stacks…"
+		_status.text = "Move cancelled. Check the remaining items."
 	_render()
 	# Moves queued meanwhile (a double-click, letters + Enter) start now.
 	_next()
 
 
-func _batch_done(_direction: String, _ids: Array) -> void:
+func _batch_done() -> void:
 	if not is_instance_valid(self) or is_queued_for_deletion():
 		return
-	_batch_running = false
 	_busy = false
 	_status.text = ""
 	# The floor pane follows the bridge's pile snapshots (sent whenever the
@@ -365,8 +477,12 @@ func _check_batch() -> void:
 		return
 	var asked: Array = _batch_check.ids
 	var moving_out: bool = _batch_check.direction == OUT
-	var still_here: Array = (contents if moving_out else screen.state.inventory).map(func(i: Dictionary) -> int: return int(i.get("objectId", 0)))
-	var left := asked.filter(func(id: int) -> bool: return still_here.has(id))
+	var remaining: Dictionary = _batch_check.remaining
+	var left := []
+	for item in contents if moving_out else screen.state.inventory:
+		var id := int(item.get("objectId", 0))
+		if asked.has(id) and int(item.get("quantity", 1)) > int(remaining.get(id, 0)):
+			left.append(id)
 	if not left.is_empty():
 		var moved := "%d of %d moved. " % [asked.size() - left.size(), asked.size()]
 		var parts: Array[String] = []
@@ -413,15 +529,16 @@ func _next() -> void:
 		# A NetHack question interrupted us: wait for the command prompt.
 		_render()
 		return
-	var move: Array = _queue.pop_front()
+	var move: Dictionary = _queue.pop_front()
 	_current = move
 	_sent_serial = screen.state.messages.serial
 	_busy = true
 	_status.text = "Moving…"
 	if source == "ground":
-		screen.session.send_ground_transfer(move[0], int(move[1]), _cell)
+		screen.session.send_ground_transfer(move.direction, int(move.item_id), _cell)
 	else:
-		screen.session.send_container_transfer(move[0], int(container.get("objectId", 0)), int(move[1]), session_id, move[2] if move.size() > 2 else [])
+		screen.session.send_container_transfer(move.direction, int(container.get("objectId", 0)),
+			int(move.item_id), session_id, move.more_ids, move.counts)
 	_render()
 
 
@@ -482,11 +599,11 @@ func _on_result(family: String, stage: String, event: Dictionary) -> void:
 			var move := _current
 			close()
 			screen.hud.feed.flash_notice("NetHack's own menu takes it from here.")
-			if move[0] == OUT:
+			if move.direction == OUT:
 				screen.input_router.send_command.call_deferred(",")
 			else:
 				for item in screen.state.inventory:
-					if int(item.get("objectId", 0)) == int(move[1]):
+					if int(item.get("objectId", 0)) == int(move.item_id):
 						screen.input_router.send_item_command.call_deferred("d" + char(int(item.get("selector", 0))))
 			return
 		_status.text = _explain(str(event.get("reason", "")))
@@ -498,8 +615,8 @@ func _on_result(family: String, stage: String, event: Dictionary) -> void:
 			_status.text = "%s of %s moved. %s" % [partial.get_string(1), partial.get_string(2), _explain(partial.get_string(3))]
 		# The bridge sends no pile snapshot once the floor is empty: drop
 		# the picked-up stack here (a later snapshot overrides this).
-		if source == "ground" and not _current.is_empty() and _current[0] == OUT:
-			var gone := int(_current[1])
+		if source == "ground" and not _current.is_empty() and _current.direction == OUT:
+			var gone := int(_current.item_id)
 			contents = contents.filter(func(i: Dictionary) -> bool: return int(i.get("objectId", 0)) != gone)
 			screen.state.map.set_pile(_cell, contents)
 			screen.state.pile_changed.emit(_cell)
@@ -522,7 +639,7 @@ func _explain(reason: String) -> String:
 static func refusal_sentence(reason: String) -> String:
 	var r := reason.to_lower()
 	if r.contains("encumbrance"):
-		return "Carrying that would slow you down: use Partial stacks… to take it anyway."
+		return "Carrying that would slow you down. Use the Loot menu to take it anyway."
 	if r.contains("knapsack"):
 		return "Your pack is full."
 	if r.contains("became confused"):
@@ -530,13 +647,15 @@ static func refusal_sentence(reason: String) -> String:
 	if r.contains("carry") or r.contains("capacity") or r.contains("too much"):
 		return "You can't carry that much more."
 	if r.contains("artifact") or r.contains("cockatrice") or r.contains("normal nethack loot flow"):
-		return "That one needs NetHack's own menu: use Partial stacks…"
+		return "Use the Loot menu for that item."
+	if r.contains("no longer has that many"):
+		return "The amount changed. Choose a smaller quantity."
 	if r.contains("no longer") or r.contains("stale"):
 		return "That item isn't there any more."
 	if r.contains("locked"):
 		return "It's locked."
 	if r.contains("shop") or r.contains("unpaid") or r.contains("for sale"):
-		return "Shop goods go through NetHack's own menu: use Partial stacks…"
+		return "Use the Loot menu for shop goods."
 	if r.contains("cannot") or r.contains("can't"):
 		return "You can't do that right now."
 	return "NetHack refused." if reason == "" else ItemText.sentence(reason) + "."
@@ -556,20 +675,19 @@ func handle_key(event: InputEventKey) -> bool:
 	if event.keycode == KEY_ESCAPE:
 		close()
 		return true
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is LineEdit and is_ancestor_of(focused):
+		return false
 	# A pack letter toggles that row, as in NetHack's menus.
 	var typed := InputRouter.key_to_nethack(event)
 	if typed.length() == 1 and typed.unicode_at(0) > 32 and typed.unicode_at(0) < 127 and not event.ctrl_pressed:
-		for item in screen.state.inventory:
-			if not ItemText.is_worn(item) and char(int(item.get("selector", 0))) == typed and int(item.get("objectId", 0)) != int(container.get("objectId", -1)):
-				var id := int(item.get("objectId", 0))
-				if _selected_in.has(id):
-					_selected_in.erase(id)
-				else:
-					_selected_in[id] = true
-				_render()
+		for row in _right.get_children():
+			if row is ItemRow and char(int(row.item.get("selector", 0))) == typed:
+				if not _busy:
+					_toggle(row, _selected_in, int(row.item.objectId))
 				return true
 	# Enter moves the selection unless a button has focus (then it presses it).
-	if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and not (get_viewport().gui_get_focus_owner() is Button):
+	if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and (not (focused is Button) or (focused == get_meta("safe_focus") and (not _selected_in.is_empty() or not _selected_out.is_empty()))):
 		if _busy:
 			return true
 		if not _selected_out.is_empty():

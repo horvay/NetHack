@@ -11,13 +11,50 @@ const DIRECTION_KEYS := {
 const UNLOCK_TOOLS := ["skeleton key", "key", "lock pick", "credit card"]
 
 
+## Only attitudes reported by the visible glyph or its public actions.
+static func is_friendly(cell: Dictionary) -> bool:
+	if int(cell.get("glyphFlags", 0)) & 0x10:
+		return true
+	for tag in cell.get("actionAffordances", []):
+		if tag in ["monster.attitude.tame", "monster.attitude.peaceful", "monster.shopkeeper", "monster.pet", "pet"]:
+			return true
+	return false
+
+
+static func _try_step(state: GameState, cell: Vector2i) -> Dictionary:
+	return _act("feel", "Try a step", state.direction_key(cell - state.map.hero), true)
+
+
 static func direction_key(delta: Vector2i) -> String:
 	return DIRECTION_KEYS.get(delta, "")
+
+
+## Describes the mouse shortcut using only the same information exposed
+## in the square menu. The inspector and the actual click share this choice.
+static func click_intent(state: GameState, cell: Vector2i) -> Dictionary:
+	var delta := cell - state.map.hero
+	if delta == Vector2i.ZERO:
+		return _act("here", "Actions here", "", true)
+	if maxi(absi(delta.x), absi(delta.y)) > 1:
+		return _act("travel", "Travel here", "", true)
+	if not state.map.is_explored(cell):
+		return _try_step(state, cell)
+	for action in for_cell(state, cell):
+		if action.primary and action.id in ["open", "swap", "attack", "chat", "pay"]:
+			return action
+	if Terrain.classify(state.map.cell(cell)).kind == Terrain.Kind.WALL:
+		return _act("search", "Search nearby", "s", true)
+	return _act("step", "Step here", state.direction_key(delta), true)
 
 
 ## Each action: {id, label, keys, primary(bool)}.
 static func for_cell(state: GameState, cell: Vector2i) -> Array[Dictionary]:
 	var actions: Array[Dictionary] = []
+	if not state.map.is_explored(cell):
+		if state.map.can_point_at(cell):
+			actions.append(_try_step(state, cell))
+			actions.append(_act("search", "Search around", "s", false))
+		return actions
 	var c := state.map.cell(cell)
 	if c.is_empty():
 		return actions
@@ -102,7 +139,7 @@ static func for_cell(state: GameState, cell: Vector2i) -> Array[Dictionary]:
 
 	if adjacent and dir != "":
 		if actor != "" and actor != "hero":
-			if has.call("monster.pet") or has.call("pet") or has.call("monster.attitude.tame"):
+			if has.call("monster.pet") or has.call("pet") or has.call("monster.attitude.tame") or int(c.get("glyphFlags", 0)) & 0x10:
 				actions.append(_act("swap", "Swap places", dir, true))
 				actions.append(_dir_act("chat", "Chat", "#chat\n", dir, false))
 			elif has.call("monster.attitude.peaceful") or has.call("monster.shopkeeper"):
@@ -143,7 +180,7 @@ static func for_cell(state: GameState, cell: Vector2i) -> Array[Dictionary]:
 			kickable = "Kick" if actor == "" else "Kick it"
 		if kickable != "":
 			var kick := _dir_act("kick", kickable, char(4), dir, false)
-			if actor != "" and actor != "hero" and (has.call("monster.attitude.peaceful") or has.call("monster.pet") or has.call("monster.shopkeeper") or has.call("pet")):
+			if actor != "" and actor != "hero" and (int(c.get("glyphFlags", 0)) & 0x10 or has.call("monster.attitude.tame") or has.call("monster.attitude.peaceful") or has.call("monster.pet") or has.call("monster.shopkeeper") or has.call("pet")):
 				kick["danger"] = "serious"
 			elif kickable == "Kick":
 				# Walls and rock hurt; kicking empty air can strain a muscle

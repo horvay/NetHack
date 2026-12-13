@@ -25,9 +25,12 @@ func attach(game_screen: GameScreen) -> void:
 	screen.add_child(self)
 	for i in VOICES:
 		var player := AudioStreamPlayer.new()
+		# Stop before exiting the tree pauses the stream (Godot #125785).
+		player.tree_exiting.connect(player.stop)
 		add_child(player)
 		_players.append(player)
 	_ambience = AudioStreamPlayer.new()
+	_ambience.tree_exiting.connect(_ambience.stop)
 	_ambience.stream = bank.streams["ambience"]
 	_ambience.volume_db = -14.0
 	add_child(_ambience)
@@ -51,17 +54,6 @@ func attach(game_screen: GameScreen) -> void:
 	screen.state.level_changed.connect(func(_d: int) -> void: play("stairs", -4.0))
 	screen.state.animation_ready.connect(_on_animation)
 	get_tree().node_added.connect(_on_node_added)
-
-
-## Nothing may still be playing when the app quits (the audio server would
-## keep the stream alive past shutdown).
-func _exit_tree() -> void:
-	for player in _players:
-		player.stop()
-		player.stream = null
-	if _ambience:
-		_ambience.stop()
-		_ambience.stream = null
 
 
 func play(id: String, volume_db := 0.0, pitch := 1.0) -> void:

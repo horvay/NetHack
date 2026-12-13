@@ -58,12 +58,19 @@ func start_fixture(character: String, scenario_id: String, fixture_env := {}) ->
 	return game
 
 
+## Scenarios describe positions in layout units. Input.parse_input_event
+## expects pixels in the window, including its stretch and interface scale.
+func _window_point(point: Vector2) -> Vector2:
+	return get_viewport().get_stretch_transform() * point
+
+
 ## Clicks the centre of a control with real mouse events (double = a
 ## double-click: two clicks, the second flagged as such).
 func click_control(control: Control, double := false) -> void:
 	var at := control.get_global_rect().get_center()
 	await click_at(at)
 	if double:
+		at = _window_point(at)
 		for pressed in [true, false]:
 			var event := InputEventMouseButton.new()
 			event.button_index = MOUSE_BUTTON_LEFT
@@ -73,6 +80,17 @@ func click_control(control: Control, double := false) -> void:
 			event.double_click = pressed
 			Input.parse_input_event(event)
 			await get_tree().process_frame
+
+
+## Deliver a complete controller press and let focus or a panel transition settle.
+func press_pad(index: JoyButton, settle_seconds := 0.32) -> void:
+	for pressed in [true, false]:
+		var event := InputEventJoypadButton.new()
+		event.button_index = index
+		event.pressed = pressed
+		Input.parse_input_event(event)
+		await get_tree().process_frame
+	await get_tree().create_timer(settle_seconds).timeout
 
 
 ## Presses a key through Godot's input pipeline, exactly like a player.
@@ -115,6 +133,7 @@ func commands_run(keycode: int, since: int) -> Array:
 
 ## Clicks at a screen position with a real mouse event.
 func click_at(position: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
+	position = _window_point(position)
 	var motion := InputEventMouseMotion.new()
 	motion.position = position
 	motion.global_position = position
@@ -134,6 +153,16 @@ func click_at(position: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
 ## (Godot starts a drag after a few pixels of motion with the button held).
 ## mid: a screenshot name to take while hovering over the target.
 func drag_between(from: Vector2, to: Vector2, mid := "") -> void:
+	await drag_to(from, to)
+	if mid != "":
+		await screenshot(mid)
+	await release_drag(to)
+
+
+## Stop at a target with the mouse still held to see a preview or scroll.
+func drag_to(from: Vector2, to: Vector2) -> void:
+	from = _window_point(from)
+	to = _window_point(to)
 	var press_event := InputEventMouseButton.new()
 	press_event.button_index = MOUSE_BUTTON_LEFT
 	press_event.position = from
@@ -154,8 +183,10 @@ func drag_between(from: Vector2, to: Vector2, mid := "") -> void:
 		motion.relative = (to - from) / 12.0
 		Input.parse_input_event(motion)
 		await get_tree().process_frame
-	if mid != "":
-		await screenshot(mid)
+
+
+func release_drag(to: Vector2) -> void:
+	to = _window_point(to)
 	var release := InputEventMouseButton.new()
 	release.button_index = MOUSE_BUTTON_LEFT
 	release.position = to
@@ -185,7 +216,7 @@ func click_cell(cell: Vector2i, button := MOUSE_BUTTON_LEFT) -> void:
 func hover_cell(cell: Vector2i) -> void:
 	await settle_camera()
 	var motion := InputEventMouseMotion.new()
-	motion.position = game.world.screen_of_cell(cell)
+	motion.position = _window_point(game.world.screen_of_cell(cell))
 	motion.global_position = motion.position
 	Input.parse_input_event(motion)
 	await get_tree().process_frame
@@ -213,16 +244,24 @@ func note(message: String) -> void:
 ## Lets animations settle, then saves the rendered frame as
 ## <output>/NN-<label>.png. Every screenshot must be opened and inspected.
 func screenshot(label: String, settle_seconds := 0.6) -> String:
-	await get_tree().create_timer(settle_seconds).timeout
+	if settle_seconds > 0:
+		await get_tree().create_timer(settle_seconds).timeout
+	if DisplayServer.get_name() == "headless":
+		note("no rendered frame for %s (headless run)" % label)
+		return ""
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
 	if image == null or image.is_empty():
-		note("no rendered frame for %s (headless run)" % label)
+		fail("no rendered frame for %s" % label)
 		return ""
 	var path := output_dir.path_join("%02d-%s.png" % [screenshots.size() + 1, label])
-	image.save_png(path)
+	if not expect(image.save_png(path) == OK, "could not write " + path):
+		return ""
 	screenshots.append(path)
 	note("screenshot " + path)
+	# Resume on an input frame. Injecting a motion from frame_post_draw
+	# can lose the hover before the button-down event arrives.
+	await get_tree().process_frame
 	return path
 
 

@@ -122,6 +122,11 @@ func _draw_wall(pos: Vector2i, rect: Rect2) -> void:
 	var below := kind_at(pos + Vector2i.DOWN)
 	if Terrain.is_walkable(below):
 		draw_texture_rect(TerrainPainter.pick(painter.wall_faces, pos), rect, false)
+		# Decorative recessed lamps on lit, visible masonry only. An even
+		# cadence independent of what lies on the other side of the wall.
+		if pos.x % 5 == 2 and state.map.is_visible(pos) and state.map.is_lit(pos + Vector2i.DOWN) and below == Terrain.Kind.FLOOR:
+			_wall_lamp(rect.get_center())
+			glow_cells.append({"pos": pos, "kind": "wall"})
 		return
 	draw_texture_rect(TerrainPainter.pick(painter.wall_tops, pos), rect, false)
 	if Terrain.is_walkable(kind_at(pos + Vector2i.UP)):
@@ -130,6 +135,18 @@ func _draw_wall(pos: Vector2i, rect: Rect2) -> void:
 		draw_texture_rect(painter.rims["w"], rect, false)
 	if Terrain.is_walkable(kind_at(pos + Vector2i.RIGHT)):
 		draw_texture_rect(painter.rims["e"], rect, false)
+
+
+func _wall_lamp(at: Vector2) -> void:
+	draw_rect(Rect2(at + Vector2(-5, -7), Vector2(10, 17)), Color("1b1718"))
+	draw_rect(Rect2(at + Vector2(-3, -8), Vector2(6, 19)), Color("1b1718"))
+	draw_rect(Rect2(at + Vector2(-3, -6), Vector2(6, 12)), Color("a04e26"))
+	draw_rect(Rect2(at + Vector2(-2, -5), Vector2(4, 10)), Color("ffb73e"))
+	draw_rect(Rect2(at + Vector2(-1, -3), Vector2(2, 7)), Color("fff4b9"))
+	for y in [-5, 3, 7]:
+		draw_rect(Rect2(at + Vector2(-5, y), Vector2(10, 1)), Color("6d3b25"))
+	draw_rect(Rect2(at + Vector2(-6, 6), Vector2(12, 1)), Color("e89341"))
+	draw_rect(Rect2(at + Vector2(-5, 8), Vector2(10, 1)), Color("9d6435"))
 
 
 func _draw_contents(pos: Vector2i) -> void:
@@ -209,7 +226,12 @@ func _draw_object(cell: Dictionary, pos: Vector2i, rect: Rect2, feature: String)
 		"statue":
 			_draw_statue(tex, rect)
 		_:
-			draw_texture_rect(tex, rect.grow(-1), false)
+			# Leave a gutter around loot so the figure standing next to it
+			# reads first. Large obstacles still occupy their full square.
+			var inset := 1 if main in ["boulder", "chest", "large-box"] else 4
+			var item_rect := rect.grow(-inset)
+			draw_texture_rect(tex, Rect2(item_rect.position + Vector2.DOWN, item_rect.size), false, Color(0, 0, 0, 0.45))
+			draw_texture_rect(tex, item_rect, false)
 	if several:
 		_draw_pile_badge(rect.position + Vector2(4, -3), pile.size())
 

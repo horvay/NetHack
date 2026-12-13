@@ -6,15 +6,15 @@ extends RefCounted
 
 const SIZE := 32
 
-const FLOOR := Color("5b5650")
-const FLOOR_MORTAR := Color("3e3a35")
-const MOSS := Color("46573f")
+const FLOOR := Color("585655")
+const FLOOR_MORTAR := Color("302f32")
+const MOSS := Color("455744")
 const CORRIDOR := Color("4b4237")
 const PEBBLE := Color("6b5f51")
-const WALL_TOP := Color("2b2e39")
-const WALL_RIM := Color("8a8fa0")
-const BRICK := Color("454b5c")
-const BRICK_MORTAR := Color("17181e")
+const WALL_TOP := Color("272f39")
+const WALL_RIM := Color("899395")
+const BRICK := Color("4c5866")
+const BRICK_MORTAR := Color("151921")
 const BRICK_WARM := Color("8c7b62")
 
 static var _shared: TerrainPainter
@@ -42,7 +42,7 @@ static func shared() -> TerrainPainter:
 
 func paint_all() -> void:
 	_rng.seed = 0x5eed
-	for i in 10:
+	for i in 26:
 		floors.append(_texture(_paint_floor(i)))
 	for i in 6:
 		corridors.append(_texture(_paint_corridor()))
@@ -82,23 +82,24 @@ func _paint_floor(variant: int) -> Image:
 	var img := _image()
 	img.fill(FLOOR_MORTAR)
 	var slabs: Array[Rect2i] = []
-	match variant % 5:
-		0, 1:
+	var split := _rng.randi_range(12, 20)
+	match variant % 8:
+		0, 1, 2, 3:
 			slabs = [Rect2i(0, 0, 32, 32)]
-		2:
-			slabs = [Rect2i(0, 0, 32, 16), Rect2i(0, 16, 32, 16)]
-		3:
-			slabs = [Rect2i(0, 0, 16, 32), Rect2i(16, 0, 16, 32)]
 		4:
-			slabs = [Rect2i(0, 0, 20, 32), Rect2i(20, 0, 12, 32)]
+			slabs = [Rect2i(0, 0, 32, split), Rect2i(0, split, 14, 32 - split), Rect2i(14, split, 18, 32 - split)]
+		5, 6:
+			slabs = [Rect2i(0, 0, 32, split), Rect2i(0, split, 32, 32 - split)]
+		7:
+			slabs = [Rect2i(0, 0, split, 32), Rect2i(split, 0, 32 - split, 32)]
 	for slab in slabs:
 		_paint_slab(img, slab)
-	if _rng.randf() < 0.45:
+	if _rng.randf() < 0.60:
 		_paint_crack(img)
 	for i in _rng.randi_range(0, 3):
 		var p := Vector2i(_rng.randi_range(2, 29), _rng.randi_range(2, 29))
 		img.set_pixelv(p, FLOOR.lightened(0.18))
-	if _rng.randf() < 0.3:
+	if _rng.randf() < 0.44:
 		_paint_moss(img)
 	if _rng.randf() < 0.25:
 		_paint_stain(img)
@@ -106,33 +107,45 @@ func _paint_floor(variant: int) -> Image:
 
 
 func _paint_slab(img: Image, rect: Rect2i) -> void:
-	var tone := _jitter(FLOOR, 0.025)
+	var tone := _jitter(FLOOR, 0.035)
 	var inner := Rect2i(rect.position, rect.size - Vector2i(1, 1))
 	for y in range(inner.position.y, inner.end.y):
 		for x in range(inner.position.x, inner.end.x):
-			var c := _jitter(tone, 0.010)
+			var d := Vector2i(mini(x - inner.position.x, inner.end.x - 1 - x), mini(y - inner.position.y, inner.end.y - 1 - y))
+			if d.x + d.y < 1 or (d.x + d.y <= 2 and _rng.randf() < 0.22):
+				continue
+			var c := _jitter(tone, 0.016)
 			if y == inner.position.y or x == inner.position.x:
-				c = c.lightened(0.05)
+				c = c.lightened(_rng.randf_range(0.05, 0.105))
 			elif y == inner.end.y - 1 or x == inner.end.x - 1:
-				c = c.darkened(0.08)
+				c = c.darkened(_rng.randf_range(0.08, 0.19))
+			if mini(d.x, d.y) <= 1 and _rng.randf() < 0.08:
+				c = c.darkened(_rng.randf_range(0.1, 0.35))
 			img.set_pixel(x, y, c)
+	for i in _rng.randi_range(2, 7):
+		var p := Vector2i(_rng.randi_range(inner.position.x + 3, inner.end.x - 4), _rng.randi_range(inner.position.y + 3, inner.end.y - 4))
+		img.set_pixelv(p, tone.darkened(0.18))
+		img.set_pixelv(p + Vector2i.DOWN, tone.lightened(0.08))
 
 
 func _paint_crack(img: Image) -> void:
-	var p := Vector2i(_rng.randi_range(4, 27), _rng.randi_range(4, 27))
-	for i in _rng.randi_range(5, 11):
+	var p := Vector2i(_rng.randi_range(2, 29), [0, 1, 15, 16][_rng.randi_range(0, 3)])
+	var drift := _rng.randi_range(-1,1)
+	for i in _rng.randi_range(5, 15):
 		if p.x < 0 or p.y < 0 or p.x >= SIZE or p.y >= SIZE:
 			break
-		img.set_pixelv(p, FLOOR_MORTAR.lightened(0.05))
-		p += Vector2i(_rng.randi_range(-1, 1), 1 if _rng.randf() < 0.6 else 0)
+		img.set_pixelv(p, FLOOR_MORTAR.lightened(0.04))
+		if p.x > 0 and _rng.randf() < 0.45:
+			img.set_pixelv(p + Vector2i.LEFT, FLOOR.lightened(0.08))
+		p += Vector2i(drift if _rng.randf() < 0.55 else _rng.randi_range(-1, 1), 1 if _rng.randf() < 0.7 else 0)
 
 
 func _paint_moss(img: Image) -> void:
 	var center := Vector2i([0, 15, 16, 31][_rng.randi_range(0, 3)], _rng.randi_range(3, 28))
-	for i in _rng.randi_range(4, 9):
+	for i in _rng.randi_range(9, 24):
 		var p := center + Vector2i(_rng.randi_range(-2, 2), _rng.randi_range(-2, 2))
 		if p.x >= 0 and p.y >= 0 and p.x < SIZE and p.y < SIZE:
-			img.set_pixelv(p, _jitter(MOSS, 0.04))
+			img.set_pixelv(p, _jitter(MOSS, 0.075))
 
 
 func _paint_stain(img: Image) -> void:
@@ -225,10 +238,18 @@ func _paint_wall_top() -> Image:
 	for y in SIZE:
 		for x in SIZE:
 			img.set_pixel(x, y, _jitter(WALL_TOP, 0.02))
-	for i in 3:
-		var y := _rng.randi_range(4, 28)
-		for x in range(_rng.randi_range(0, 10), _rng.randi_range(20, 32)):
-			img.set_pixel(x, y, WALL_TOP.lightened(0.07))
+	# Worn coping stones around the exposed outer edge of the room.
+	for y in [0, 16]:
+		for x in SIZE:
+			img.set_pixel(x, y, _jitter(BRICK_MORTAR, 0.02))
+			img.set_pixel(x, y + 1, _jitter(BRICK.darkened(0.2), 0.05))
+		var joint := _rng.randi_range(5, 27)
+		for h in range(y + 1, y + 16):
+			img.set_pixel(joint, h, BRICK_MORTAR)
+			img.set_pixel(joint + 1, h, WALL_TOP.lightened(0.08))
+		for j in 7:
+			var p := Vector2i(_rng.randi_range(1, 30), _rng.randi_range(y + 2, y + 14))
+			img.set_pixelv(p, _jitter(WALL_TOP, 0.08))
 	return img
 
 
@@ -247,12 +268,12 @@ func _paint_wall_face() -> Image:
 	# Brick courses, darker toward the floor.
 	var row_top := 7
 	var course := 0
-	while row_top < SIZE - 2:
-		var height := mini(6, SIZE - 2 - row_top)
+	while row_top < SIZE - 3:
+		var height := mini(8, SIZE - 2 - row_top)
 		var x := -_rng.randi_range(0, 6) if course % 2 == 0 else -_rng.randi_range(6, 11)
 		var depth := float(row_top - 7) / 25.0
 		while x < SIZE:
-			var width := _rng.randi_range(9, 14)
+			var width := _rng.randi_range(12, 18)
 			var tone := _jitter(BRICK, 0.035).darkened(depth * 0.35)
 			if _rng.randf() < 0.12:
 				tone = tone.lerp(BRICK_WARM, 0.35)
@@ -262,10 +283,15 @@ func _paint_wall_face() -> Image:
 					if px < 0 or px >= SIZE:
 						continue
 					var c := _jitter(tone, 0.015)
-					if by == 0:
-						c = c.lightened(0.12)
-					elif by == height - 2:
-						c = c.darkened(0.14)
+					var lip := by == 0 or by == height - 2
+					if lip and (bx == 0 or bx == width - 2):
+						continue
+					if by == 0 or bx == 0:
+						c = c.lightened(0.13)
+					elif by == height - 2 or bx == width - 2:
+						c = c.darkened(0.26)
+					if _rng.randf() < 0.08:
+						c = c.darkened(0.25)
 					img.set_pixel(px, row_top + by, c)
 			x += width
 		row_top += height

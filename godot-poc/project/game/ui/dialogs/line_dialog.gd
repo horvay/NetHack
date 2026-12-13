@@ -40,16 +40,9 @@ func setup(game_screen: GameScreen, request: Dictionary) -> void:
 		_warning.visible = not plain)
 	if GamepadRouter.active:
 		_build_pad_keyboard()
+	set_meta("safe_focus", _first_key if _first_key else field)
 	add_footer_button("Cancel  Esc", _cancel)
 	add_footer_button("OK  Enter", _submit, true)
-
-
-func _ready() -> void:
-	super._ready()
-	if _first_key:
-		_first_key.grab_focus.call_deferred()
-	else:
-		field.grab_focus.call_deferred()
 
 
 var _first_key: Button

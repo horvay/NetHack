@@ -1,14 +1,18 @@
 shader_type canvas_item;
-// Behind the dungeon: the unknown rock the hero hasn't seen. Deep blue-black
-// with slow drifting mist and a soft vignette, so the screen never ends in a
-// flat black box, yet nothing here could be mistaken for walkable ground.
+// Beyond the explored tiles, only drifting cold mist and strata of rock.
+// The cavern stays at the edges of the screen, independent of dungeon layout.
 
-uniform vec3 deep : source_color = vec3(0.020, 0.024, 0.036);
-uniform vec3 mist : source_color = vec3(0.075, 0.085, 0.120);
-uniform vec2 drift = vec2(0.006, 0.0025);
+uniform bool still = false;
+uniform bool high_contrast = false;
+uniform sampler2D cavern : source_color, filter_nearest, repeat_disable;
+uniform vec3 deep : source_color = vec3(0.012, 0.029, 0.046);
+uniform vec3 stone : source_color = vec3(0.065, 0.104, 0.126);
+uniform vec3 mist : source_color = vec3(0.072, 0.191, 0.209);
 
 float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+	vec3 n = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	n += dot(n, n.yzx + 33.33);
+	return fract((n.x + n.y) * n.z);
 }
 
 float noise(vec2 p) {
@@ -22,21 +26,38 @@ float noise(vec2 p) {
 float fbm(vec2 p) {
 	float v = 0.0;
 	float a = 0.5;
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 5; i++) {
 		v += a * noise(p);
-		p *= 2.03;
+		p = mat2(vec2(1.66, 1.24), vec2(-1.24, 1.66)) * p;
 		a *= 0.5;
 	}
 	return v;
 }
 
 void fragment() {
-	vec2 uv = UV * vec2(1.78, 1.0) * 3.0;
-	float clouds = fbm(uv + TIME * drift * 10.0);
-	clouds = smoothstep(0.35, 0.85, clouds);
-	vec3 color = mix(deep, mist, clouds * 0.75);
-	// Fine grain so the dark never bands.
-	color += (hash(FRAGCOORD.xy + floor(TIME * 12.0)) - 0.5) * 0.006;
-	float vignette = smoothstep(1.15, 0.35, length(UV - vec2(0.5)) * 1.4);
-	COLOR = vec4(color * mix(0.55, 1.0, vignette), 1.0);
+	float t = still ? 0.0 : TIME;
+	vec2 p = (UV - vec2(0.5)) * vec2(SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x, 1.0);
+	float rock = fbm(p * vec2(8.0, 5.0) + 5.0);
+	float veil = fbm(p * 3.2 + vec2(t * 0.016, -t * 0.009) + rock * 0.6);
+	float strata = smoothstep(0.25, 0.83, rock) * (0.48 + 0.45 * rock);
+	float cloud = smoothstep(0.34, 0.85, veil) * (0.4 + 0.7 * rock);
+	vec3 color = mix(mix(deep, stone, strata), mist, cloud * 0.87);
+	// Leave the middle quiet. Keep even the brightest crystals dimmer
+	// than remembered tiles, and out of the high-contrast view.
+	float rim = smoothstep(0.20, 0.52, abs(UV.x - 0.5) + 0.04 * rock);
+	vec3 edge = texture(cavern, UV).rgb;
+	edge = min(edge, vec3(0.28, 0.40, 0.43)) * vec3(0.54, 0.58, 0.56);
+	color = mix(color, edge + color * 0.42, rim);
+	// A few tiny dust motes, never the size or shape of an item.
+	vec2 dust = (p + vec2(0.001, 0.004) * t) * 10.5;
+	vec2 grid = floor(dust);
+	float r = hash(grid);
+	vec2 local = fract(dust) - 0.15 - vec2(hash(grid + 4.3), hash(grid - 4.1)) * 0.7;
+	float mote = 1.0 - smoothstep(0.003, 0.022, length(local));
+	color += vec3(0.84, 0.78, 0.5) * mote * step(0.64, r) * (0.22 + 0.17 * sin(t * 0.8 + r * 62.8));
+	float vignette = 1.0 - smoothstep(0.31, 0.82, length((UV - vec2(0.5)) * vec2(1.24, 1.45)));
+	color *= mix(0.59, 1.0, vignette);
+	if (high_contrast) { color = deep; }
+	color += (hash(FRAGCOORD.xy) - 0.5) * 0.012;
+	COLOR = vec4(color, 1.0);
 }

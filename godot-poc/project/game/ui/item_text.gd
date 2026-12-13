@@ -8,7 +8,7 @@ const CURSED := Color("ff7a6b")
 
 
 static func display_name(item: Dictionary) -> String:
-	var text := str(item.get("text", item.get("semanticName", "")))
+	var text := str(item.get("text", item.get("displayName", item.get("semanticName", ""))))
 	# Inventory text arrives as "a - a +1 spear (weapon in right hand)".
 	var prefix := RegEx.create_from_string("^.\\s-\\s").search(text)
 	if prefix:
@@ -49,6 +49,14 @@ static func short_name(item: Dictionary) -> String:
 		if text.begins_with(article):
 			return text.substr(article.length())
 	return text
+
+
+## A card already shows quantity, beatitude and enchantment in its corners.
+## Keep the public appearance, player-given name and any other qualifiers.
+static func card_name(item: Dictionary) -> String:
+	var text := short_name(item)
+	text = RegEx.create_from_string("^(?:[0-9]+ )?(?:uncursed |blessed |cursed )?(?:[+-][0-9]+ )?").sub(text, "")
+	return sentence(text)
 
 
 static func state_note(item: Dictionary) -> String:
@@ -144,7 +152,7 @@ static func equip_place(item: Dictionary) -> Dictionary:
 			var where: String = place[2]
 			match tag:
 				"Main hand":
-					if EquipmentScreen.is_two_handed(item):
+					if GearBoard.is_two_handed(item):
 						tag = "Both hands"
 						where = "Wielded in both hands"
 					elif note.contains("tethered"):

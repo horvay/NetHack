@@ -24,17 +24,19 @@ func run() -> void:
 	await screenshot("equipment")
 	var screen := game.dialogs.active as EquipmentScreen
 	expect(screen != null, "equipment screen opens")
-	var shield := screen.item_in("armor.shield")
+	var shield := screen.gear.item_in("armor.shield")
 	expect(not shield.is_empty(), "shield shows in its slot")
-	screen.selected_slot = "armor.shield"
-	screen._rebuild()
+	await click_control(screen.gear.buttons["armor.shield"])
 	await screenshot("shield-slot")
 	mark()
-	screen._direct("takeOff", int(shield.get("objectId", 0)), "", "")
+	await click_control(screen._detail.find_child("RemoveGear", true, false))
 	await wait_for_event(func(e: Dictionary) -> bool: return str(e.get("name", "")).begins_with("shim_equipment_change_"), "equipment change result")
 	await wait_for_command_prompt()
 	expect(not ItemText.is_worn(_item_named("shield")), "shield taken off through the typed equipment command")
+	if not expect(game.dialogs.active == screen and screen.selected_slot == "armor.shield" and screen.gear.item_in("armor.shield").is_empty(), "the same shield slot shows that it is now empty"):
+		return
 	await screenshot("after-takeoff")
+	await press(KEY_ESCAPE)
 
 	# Alternate weapon with a weapon in hand and no alternate (the case that
 	# used to leave the hero bare-handed): wield the dagger alone, then make
@@ -49,10 +51,16 @@ func run() -> void:
 	expect(int(_item_named("dagger").get("wornMask", 0)) & 0x100 and not ItemText.is_worn(_item_named("spear")), "the dagger is in hand and the spear in the pack")
 	game.input_router.open_ui("equipment")
 	var screen2 := game.dialogs.active as EquipmentScreen
-	screen2.selected_slot = "alternate"
-	screen2._rebuild()
+	await get_tree().create_timer(0.3).timeout
+	await click_control(screen2.gear.buttons["alternate"])
 	await screenshot("alternate-slot")
-	screen2._equip("alternate", _item_named("spear"))
+	var candidate: ItemRow
+	for node in screen2._detail.find_children("*", "Button", true, false):
+		if node is ItemRow and ItemText.display_name(node.item).contains("spear") and not node.is_queued_for_deletion():
+			candidate = node
+	if not expect(candidate != null, "the alternate slot offers the spare spear"):
+		return
+	await click_control(candidate)
 	# Three steps: w spear, x, w dagger.
 	var deadline := Time.get_ticks_msec() + 20000
 	while Time.get_ticks_msec() < deadline and not (int(_item_named("spear").get("wornMask", 0)) & 0x400 and int(_item_named("dagger").get("wornMask", 0)) & 0x100):
@@ -61,7 +69,10 @@ func run() -> void:
 	note("after: %s / %s" % [_item_named("dagger").get("text", ""), _item_named("spear").get("text", "")])
 	expect(int(_item_named("spear").get("wornMask", 0)) & 0x400, "the spear is the alternate weapon: %s" % _item_named("spear").get("text", ""))
 	expect(int(_item_named("dagger").get("wornMask", 0)) & 0x100, "the dagger stayed in hand: %s" % _item_named("dagger").get("text", ""))
+	if not expect(game.dialogs.active == screen2 and screen2.selected_slot == "alternate", "the new alternate is still selected"):
+		return
 	await screenshot("alternate-set")
+	await press(KEY_ESCAPE)
 
 	# Look it up with its key: select the spear by letter, then / (NetHack's
 	# / then "something in your inventory", then the item).

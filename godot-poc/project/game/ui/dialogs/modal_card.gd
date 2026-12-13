@@ -14,6 +14,8 @@ var dim: ColorRect
 var center: CenterContainer
 var card_width := 560.0
 var dim_alpha := 0.45
+var _closing := false
+var _appear: Tween
 
 
 func _init() -> void:
@@ -30,7 +32,7 @@ func _init() -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 	card = PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UiTheme.panel_style(Color(0.05, 0.053, 0.072, 0.97), Color(UiTheme.GOLD, 0.45), 12, 1, 30))
+	UiTheme.frame(card, 18, 30)
 	center.add_child(card)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 10)
@@ -54,15 +56,43 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	card.custom_minimum_size = Vector2(card_width, 0)
-	title_label.custom_minimum_size = Vector2(card_width - 40, 0)
+	resized.connect(_fit_width)
+	_fit_width()
 	dim.color.a = dim_alpha
 	card.pivot_offset = card.size / 2.0
 	modulate.a = 0.0
 	card.scale = Vector2(0.96, 0.96) if Motion.enabled() else Vector2.ONE
-	var tween := create_tween().set_parallel()
-	tween.tween_property(self, "modulate:a", 1.0, 0.14)
-	tween.tween_property(card, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_appear = create_tween().set_parallel()
+	_appear.tween_property(self, "modulate:a", 1.0, 0.14)
+	_appear.tween_property(card, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _fit_width() -> void:
+	var width := minf(card_width, get_viewport_rect().size.x - 40.0)
+	card.custom_minimum_size.x = width
+	title_label.custom_minimum_size.x = width - 40
+
+
+## Keep the header and footer on screen even when increasing interface
+## size mid-game. Only a panel's scrolling middle needs to shrink.
+func fit_height(control: Control, preferred: float, reserved := 210.0) -> void:
+	var fit := func() -> void:
+		control.custom_minimum_size.y = minf(preferred, maxf(92, get_viewport_rect().size.y - reserved))
+	ready.connect(fit)
+	resized.connect(fit)
+
+
+## A scrolling body leaves the title and actions within reach. Every
+## focused control in the contents stays visible when using a pad or Tab.
+func scroll_body(content: Control, preferred: float, reserved := 210.0) -> ScrollContainer:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	fit_height(scroll, preferred, reserved)
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(content)
+	body.add_child(scroll)
+	return scroll
 
 
 func set_title(text: String, subtitle := "") -> void:
@@ -80,18 +110,24 @@ func add_footer_button(text: String, callback: Callable, primary := false) -> Bu
 	button.focus_mode = Control.FOCUS_ALL
 	button.custom_minimum_size = Vector2(110, 42)
 	if primary:
-		button.add_theme_stylebox_override("normal", UiTheme.button_style(Color("2a2414"), Color(UiTheme.GOLD, 0.85)))
-		button.add_theme_color_override("font_color", UiTheme.GOLD.lightened(0.25))
+		UiTheme.accent_button(button)
 	button.pressed.connect(callback)
 	footer.add_child(button)
 	return button
 
 
 func close() -> void:
-	if is_queued_for_deletion():
+	if _closing or is_queued_for_deletion():
 		return
+	_closing = true
+	# The host releases the question immediately. Its fading children must
+	# neither take the next click nor submit a second answer.
+	mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
+	focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	set_process_input(false)
+	if _appear and _appear.is_valid():
+		_appear.kill()
 	closed.emit()
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var tween := create_tween()
 	tween.tween_property(self, "modulate:a", 0.0, 0.1)
 	tween.tween_callback(queue_free)

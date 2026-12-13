@@ -188,7 +188,8 @@ func _build() -> void:
 			width = 0.0
 		width += w
 		lines += ((group.rows as Array).size() - 1) / 9
-	scroll.custom_minimum_size = Vector2(0, clampf(lines * (InventorySlot.SIZE + 40.0), 140.0, 560.0))
+	scroll.follow_focus = true
+	fit_height(scroll, clampf(lines * (InventorySlot.SIZE + 40.0), 140.0, 560.0), 282)
 	_detail = Label.new()
 	_detail.text = " "
 	_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

@@ -18,6 +18,7 @@ var default_choice := ""
 var _safe_button: Button
 var _labels: Dictionary = CHOICE_LABELS
 var _search: LineEdit
+var _first_match: ItemRow
 var _default_button: Button
 
 
@@ -40,7 +41,14 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 		title_label.add_theme_font_override("font", UiTheme.body_font())
 		title_label.add_theme_font_size_override("font_size", 24)
 		title_label.add_theme_color_override("font_color", UiTheme.INK)
-		center.offset_top = 260
+		if parsed.question.to_lower().begins_with("really quit"):
+			set_title("Quit without saving?", "This ends the run. Choose Keep playing to go back and save instead.")
+		elif parsed.question.to_lower() == "really save?":
+			set_title("Save and exit?", "You can continue this adventure from the title screen.")
+		# Keep questions out of the player's way, with room for long choices.
+		resized.connect(_place_question)
+		ready.connect(_place_question)
+		card.resized.connect(_place_question)
 		if parsed.question.to_lower().contains("want to pray"):
 			_build_prayer_facts()
 		_build_choices()
@@ -54,12 +62,22 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 		set_meta("safe_focus", safe)
 
 
+func _place_question() -> void:
+	# CenterContainer shifts by half the top inset. Leave the bottom
+	# controls clear even when the question wraps at large UI sizes.
+	center.offset_top = clampf(get_viewport_rect().size.y - card.size.y - 260, 0, 260)
+
+
 ## Answer labels that say what each letter does for this question (shop
 ## offers and bills read very differently from a plain yes/no).
 static func labels_for(question: String) -> Dictionary:
 	var q := question.to_lower()
 	var labels := CHOICE_LABELS.duplicate()
-	if q.ends_with("sell it?") or q.contains("sell them?"):
+	if q.begins_with("really quit"):
+		labels.merge({"y": "End run", "n": "Keep playing"}, true)
+	elif q == "really save?":
+		labels.merge({"y": "Save and exit", "n": "Keep playing"}, true)
+	elif q.ends_with("sell it?") or q.contains("sell them?"):
 		labels.merge({"y": "Sell", "n": "Don't sell", "a": "Sell all the rest", "q": "Stop selling"}, true)
 	elif q.contains("in credit for"):
 		labels.merge({"y": "Take the credit", "n": "Don't sell", "a": "Credit for all", "q": "Stop selling"}, true)
@@ -140,7 +158,9 @@ func _build_choices() -> void:
 		button.theme_type_variation = "ChoiceButton"
 		button.focus_mode = Control.FOCUS_ALL
 		button.text = "%s   %s" % [label, ch] if label != ch else ch
-		button.custom_minimum_size = Vector2(150, 50)
+		button.custom_minimum_size = Vector2(150, 52)
+		if ch == "y" and label == "End run":
+			button.add_theme_color_override("font_color", UiTheme.BAD)
 		if ch == default_choice:
 			# NetHack's default: a warm fill (gold borders mean focus), and
 			# "default" under the label.
@@ -199,19 +219,35 @@ func _build_item_picker(parsed: Dictionary) -> void:
 		for ch in parsed.extras:
 			add_footer_button("%s  %s" % [_labels.get(ch, ch), ch], _answer.bind(ch))
 		return
+	scroll.follow_focus = true
+	fit_height(scroll, scroll.custom_minimum_size.y, 252 if choices.size() >= 10 else 210)
 	# Long lists get a search box (the classic letters still work).
 	if choices.size() >= 10:
 		var search := LineEdit.new()
 		_search = search
-		search.placeholder_text = "Search…   ( / )"
+		search.placeholder_text = "Search items…   ( / )"
+		search.clear_button_enabled = true
 		search.custom_minimum_size = Vector2(0, 40)
 		body.add_child(search)
 		body.move_child(search, scroll.get_index())
+		var empty := Button.new()
+		empty.name = "ClearSearch"
+		empty.text = "No matching items · Show all"
+		empty.visible = false
+		empty.pressed.connect(func() -> void:
+			search.clear()
+			search.grab_focus())
+		list.add_child(empty)
 		search.text_changed.connect(func(text: String) -> void:
 			var needle := text.strip_edges().to_lower()
+			_first_match = null
 			for child in list.get_children():
 				if child is ItemRow:
-					child.visible = needle == "" or ItemText.display_name((child as ItemRow).item).to_lower().contains(needle))
+					child.visible = child.matches_search(needle)
+					if child.visible and not _first_match:
+						_first_match = child
+			empty.visible = not _first_match
+			scroll.scroll_vertical = 0)
 	for ch in choices:
 		var row := ItemRow.new()
 		if by_letter.has(ch):
@@ -225,6 +261,8 @@ func _build_item_picker(parsed: Dictionary) -> void:
 			row.setup_plain(ch, _labels.get(ch, "Choice " + ch))
 		row.pressed.connect(_answer_row.bind(row, ch))
 		list.add_child(row)
+		if not _first_match:
+			_first_match = row
 	if choices.is_empty():
 		var none := Label.new()
 		none.text = "You have nothing suitable — but you can still pick from everything."
@@ -265,7 +303,13 @@ func handle_key(event: InputEventKey) -> bool:
 	# Typing into the picker's search box stays in the box.
 	if focused is LineEdit and is_ancestor_of(focused):
 		if event.keycode == KEY_ESCAPE:
+			if focused == _search:
+				_search.clear()
 			focused.release_focus()
+			return true
+		if focused == _search and event.keycode in [KEY_DOWN, KEY_ENTER, KEY_KP_ENTER]:
+			if _first_match:
+				_first_match.grab_focus()
 			return true
 		return false
 	if InputRouter.is_navigation(event):
@@ -323,4 +367,3 @@ func _build_prayer_facts() -> void:
 		label.add_theme_color_override("font_color", UiTheme.INK_DIM)
 		box.add_child(label)
 	body.add_child(box)
-

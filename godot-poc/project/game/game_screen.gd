@@ -8,6 +8,7 @@ signal finished(summary: Dictionary)
 
 var session: NetHackSession
 var state := GameState.new()
+var quick_items := QuickItems.new()
 var danger: DangerAlert
 var status_announcer: StatusAnnouncer
 var status_effects: StatusScreenEffects
@@ -32,11 +33,15 @@ func _ready() -> void:
 	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var backdrop_material := ShaderMaterial.new()
 	backdrop_material.shader = load("res://game/world/world_backdrop.gdshader")
+	backdrop_material.set_shader_parameter("cavern", preload("res://assets/scenery/chasm.png"))
 	backdrop.material = backdrop_material
 	backdrop_layer.add_child(backdrop)
 
 	world = WorldView.new()
 	world.name = "World"
+	world.backdrop_material = backdrop_material
+	if App.instance:
+		App.instance.settings.changed.connect(world.apply_settings)
 	add_child(world)
 	world.setup(state)
 
@@ -44,6 +49,7 @@ func _ready() -> void:
 	input_router = InputRouter.new()
 	input_router.name = "InputRouter"
 
+	quick_items.setup(state)
 	hud = Hud.new()
 	hud.name = "Hud"
 	add_child(hud)
@@ -60,7 +66,11 @@ func _ready() -> void:
 	var gamepad := GamepadRouter.new()
 	add_child(gamepad)
 	gamepad.setup(self)
-	gamepad.pad_mode_changed.connect(func(_pad: bool) -> void: hud.action_bar.relabel())
+	gamepad.pad_mode_changed.connect(func(pad: bool) -> void:
+		if pad:
+			input_router.clear_hover()
+		hud.action_bar.relabel()
+		dialogs.relabel_banner())
 	if App.instance:
 		App.instance.settings.changed.connect(hud.action_bar.relabel)
 
@@ -96,7 +106,7 @@ func _on_event(event: Dictionary) -> void:
 
 func send_keys(text: String) -> void:
 	if state.is_waiting_for_command():
-		_note_direction(text)
+		_note_command(text)
 		input_router.note_sent(text)
 		state.answer_pending = true
 	session.send_keys(text)
@@ -110,7 +120,7 @@ func send_map_click(cell: Vector2i) -> void:
 
 
 ## Remembers which way a move or fight command points (F/G prefixes, counts).
-func _note_direction(text: String) -> void:
+func _note_command(text: String) -> void:
 	# A count comes off first ("20" in vi-keys, "n20" under number_pad, where
 	# digits are directions and n is not a move), then one prefix.
 	var keys := text
@@ -119,6 +129,11 @@ func _note_direction(text: String) -> void:
 			keys = keys.substr(1).lstrip("0123456789")
 	else:
 		keys = keys.lstrip("0123456789")
+	# get_count asks for a command after each digit, even when the
+	# entire counted command was sent together. A lone typed digit
+	# must still return control to the player.
+	if not keys.is_empty():
+		state.queued_count_inputs = text.length() - keys.length()
 	if keys.length() > 1 and keys[0] in ["F", "G", "g", "m"]:
 		keys = keys.substr(1)
 	if keys.length() >= 1:
@@ -140,6 +155,7 @@ func _on_game_over(info: Dictionary) -> void:
 func retire() -> void:
 	hud.visible = false
 	dialogs.visible = false
+	input_router.set_process_input(false)
 	input_router.set_process_unhandled_input(false)
 	var pad := get_node_or_null("GamepadRouter")
 	if pad:

@@ -2,6 +2,11 @@
 
 > Written for the Electron app, removed on 2026-10-24 (source in git history at `5bf4f2829`). The bridge still emits these v2 events and Godot consumes them; the no-spoiler rules here apply to the Godot UI.
 
+The current [bridge reference](bridge-protocol.md#314-container-contents-shim_container_contents_snapshot)
+also covers partial stack transfers in Godot. A client may include a quantity
+per stack in `container.transfer.payload.itemCounts` only when the contents
+snapshot advertises `supportsItemCounts`.
+
 `nethack-electron-ui/v2` is the additive semantic protocol for the Electron UI architecture roadmap. Slice 1 defines the contract, validators, replay preservation, and compatibility markers only. It does **not** switch visible inventory, equipment, container, ground-transfer, prompt, or map behavior away from the existing v1 path.
 
 ## Goals

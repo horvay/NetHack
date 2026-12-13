@@ -78,12 +78,14 @@ func _ready() -> void:
 	_ensure_bus()
 	for i in 2:
 		var player := AudioStreamPlayer.new()
+		player.tree_exiting.connect(player.stop)
 		player.bus = "Music"
 		player.volume_db = -80.0
 		player.finished.connect(_on_finished.bind(player))
 		add_child(player)
 		_players.append(player)
 	_stinger = AudioStreamPlayer.new()
+	_stinger.tree_exiting.connect(_stinger.stop)
 	_stinger.bus = "Music"
 	add_child(_stinger)
 	var file := FileAccess.open(MANIFEST, FileAccess.READ)

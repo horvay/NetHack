@@ -71,6 +71,8 @@ var known_spells := -1
 ## Changes to digits when the number_pad option is on.
 var dirchars := "hykulnjb><"
 var number_pad := false
+## Input already supplied for an atomic counted command, e.g. n20s.
+var queued_count_inputs := 0
 ## Where NetHack's map cursor sits while it asks for a position (getpos).
 var cursor := Vector2i(-1, -1)
 ## Direction of the hero's last move or fight command (for feedback).
@@ -221,6 +223,9 @@ func apply(event: Dictionary) -> void:
 			extcmd_catalog = event.get("commands", [])
 			extcmd_catalog_changed.emit()
 		"bridge_command_prompt":
+			if queued_count_inputs > 0:
+				queued_count_inputs -= 1
+				return
 			if not prompted and not _config_errors.is_empty():
 				# One plain line instead of NetHack's raw option-error report.
 				_add_message("NetHack didn't understand some Extra NetHack options (Settings): %s" % "; ".join(_config_errors), 0)
@@ -230,11 +235,12 @@ func apply(event: Dictionary) -> void:
 		"bridge_direction_prompt":
 			var purpose := str(event.get("promptPurpose", "prompt.direction"))
 			var kind := "map_target" if purpose == "prompt.mapTarget" else ("direction" if purpose == "prompt.direction" else "key")
+			if kind in ["direction", "map_target"]:
+				messages.note(str(event.get("query", "")), status.turn(), "question")
 			_set_request({"kind": kind, "query": str(event.get("query", "")), "event": event})
 		"shim_yn_function":
 			if event.get("lifecycle") == "opened":
-				if str(event.get("promptPurpose", "")) != "prompt.direction":
-					messages.note(str(event.get("query", "")), status.turn(), "question")
+				messages.note(str(event.get("query", "")), status.turn(), "question")
 				_open_question(event)
 		"shim_getlin":
 			if event.get("lifecycle") == "opened":
@@ -317,6 +323,8 @@ func _note_answer(event: Dictionary) -> void:
 func _set_request(new_request: Dictionary) -> void:
 	answer_pending = false
 	var kind := str(new_request.get("kind", ""))
+	if kind != "busy":
+		queued_count_inputs = 0
 	if kind == "yn":
 		_last_question = str(new_request.get("query", ""))
 	elif kind == "command":
@@ -378,14 +386,16 @@ func _display_window(id: int, _blocking: bool) -> void:
 			for j in i:
 				if str(lines[j].get("text", "")).strip_edges() != "":
 					feature = str(lines[j].text).strip_edges()
+			if feature != "":
+				_log(feature, 0)
 			pile_shown.emit(lines.slice(i + 1), feature)
 			w["lines"] = []
 			return
 	# The opening lore ("It is written in the Book of ...") belongs in the
 	# run's history.
 	if not lines.is_empty() and str(lines[0].get("text", "")).begins_with("It is written in the Book of"):
-		for line in lines:
-			messages.note(str(line.get("text", "")), 0, "lore")
+		for paragraph in MessageLog.paragraphs(lines):
+			messages.note(paragraph, 0, "lore")
 	text_window_shown.emit({"id": id, "lines": (w["lines"] as Array).duplicate(), "type": w["type"]})
 	w["lines"] = []
 

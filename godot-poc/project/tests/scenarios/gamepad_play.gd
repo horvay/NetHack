@@ -13,11 +13,29 @@ func run() -> void:
 	await get_tree().create_timer(0.5).timeout
 	await _stick(Vector2.ZERO)
 	await wait_for_command_prompt()
+	# A held stick emits several steps. The first matching event can
+	# precede the last step, so wait for that step to finish as well.
+	await get_tree().process_frame
+	for frame in 90:
+		if game.state.is_waiting_for_command():
+			break
+		await get_tree().process_frame
+	expect(game.state.is_waiting_for_command(), "the last stick step has finished")
 	note("stick walk %s -> %s" % [start, game.state.map.hero])
 	expect(game.state.map.hero != start, "the left stick walks the hero")
 	var bag: Button = game.hud.action_bar._buttons["inventory"]
 	expect(bag.text.ends_with("X") and game.hud.action_bar._buttons["menu"].text.ends_with("Start"), "the action bar shows pad buttons once the pad is used (%s)" % bag.text)
 
+	var before_pause := events.size()
+	await _button(JOY_BUTTON_START)
+	await get_tree().create_timer(0.25).timeout
+	if expect(game.dialogs.active is GameMenu, "Start pauses"):
+		expect(game.dialogs.active.buttons.resume.has_focus(), "Resume is the safe choice")
+		await screenshot("pad-menu")
+		await _button(JOY_BUTTON_B)
+		await get_tree().create_timer(0.25).timeout
+		var sent := commands_run(0, before_pause).map(func(e: Dictionary) -> int: return int(e.keycode))
+		expect(not game.dialogs.owns_input() and sent.is_empty(), "B resumes without sending input (keys %s)" % [sent])
 	await _button(JOY_BUTTON_X)
 	expect(game.dialogs.active is InventoryScreen, "X opens the pack")
 	await screenshot("pad-inventory")
@@ -27,6 +45,7 @@ func run() -> void:
 
 	await _button(JOY_BUTTON_Y)
 	expect(game.dialogs.active is CommandPalette, "Y opens the command palette")
+	expect(game.dialogs.active._buttons[game.dialogs.active._selected].has_focus(), "Y starts on the first safe command")
 	await _button(JOY_BUTTON_DPAD_DOWN)
 	var focused := get_viewport().gui_get_focus_owner()
 	expect(focused != null and game.dialogs.active.is_ancestor_of(focused), "the D-pad moves focus inside the dialog")
@@ -50,14 +69,22 @@ func run() -> void:
 	expect(game.state.map.depth == 1, "still in the dungeon")
 	await screenshot("pad-safe-stairs")
 
-	# The bar's "Leave the dungeon" asks "Are you sure?" first; B on that
-	# card backs out and nothing reaches NetHack.
+	# The run-ending action is kept off the main bar. Open the full menu,
+	# then use B to back out of the confirmation without sending anything.
+	var bar := game.hud.action_bar
+	expect(not bar._context_box.get_children().any(func(c: Node) -> bool: return c is Button and c.text.contains("Leave the dungeon")), "the dock keeps the exit off the main path")
+	await click_control(bar.here)
+	var menu := game.dialogs.active as ContextMenu
+	if not expect(menu != null, "Here opens actions on this square"):
+		return
+	await screenshot("stairs-menu")
+	expect(not menu._buttons[0].text.contains("Leave the dungeon"), "the exit is never the default")
 	var leave: Button = null
-	for child in game.hud.action_bar._context_box.get_children():
-		if child is Button and str(child.text).begins_with("Leave the dungeon"):
+	for child in menu._buttons:
+		if child.text.contains("Leave the dungeon"):
 			leave = child
 	if expect(leave != null, "the stairs offer Leave the dungeon"):
-		leave.pressed.emit()
+		await click_control(leave)
 		await get_tree().create_timer(0.2).timeout
 		var confirm := game.dialogs.blocking_modal()
 		expect(confirm is ConfirmDialog, "leaving asks for confirmation")
@@ -78,6 +105,7 @@ func run() -> void:
 	await get_tree().create_timer(0.3).timeout
 	var line := game.dialogs.active as LineDialog
 	if expect(line != null and line._first_key != null, "the text prompt shows an on-screen keyboard for the pad"):
+		expect(line._first_key.has_focus(), "the first key has controller focus")
 		var chip: Button = null
 		for node in line.find_children("*", "Button", true, false):
 			if (node as Button).text == "Elbereth":

@@ -38,8 +38,10 @@ func _run(scenario_name: String, script: Script, output_dir: String) -> void:
 	# Free the app before quitting so audio playback and caches wind down
 	# inside the frame loop (nothing reported as leaked).
 	scenario.queue_free()
-	for i in 3:
-		await process_frame
+	await process_frame
+	# A few headless frames can all finish inside one audio mix. Let the
+	# dummy driver release its last buffers before checking for real leaks.
+	await create_timer(0.2, true, false, true).timeout
 	if failures.is_empty():
 		print("PASS %s (%.1fs, %d events)" % [scenario_name, seconds, event_count])
 		quit(0)

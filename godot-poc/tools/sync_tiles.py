@@ -20,6 +20,9 @@ OUT = GODOT / "project" / "assets" / "tiles"
 MAP_SIZE = 32
 LARGE_MAP_SIZE = 64
 PORTRAIT_SIZE = 256
+# The title and hero chooser show the full figure at 600–800 logical pixels.
+# Keep a larger copy only for the 54 playable combinations, never map art.
+HERO_PORTRAIT_SIZE = 704
 
 
 def fit_square(image: Image.Image, margin: float) -> Image.Image:
@@ -57,7 +60,8 @@ def main() -> int:
         painting = src.parent.parent / "player-combo-portraits" / f"{asset_id}.png"
         if image.size == (MAP_SIZE, MAP_SIZE) and painting.is_file():
             shutil.copyfile(src, OUT / f"{asset_id}.png")
-            fit_square(Image.open(painting).convert("RGBA"), 0.04).resize((PORTRAIT_SIZE, PORTRAIT_SIZE), Image.Resampling.LANCZOS).save(OUT / f"{asset_id}.portrait.png")
+            portrait = fit_square(Image.open(painting).convert("RGBA"), 0.04)
+            portrait.resize((HERO_PORTRAIT_SIZE,) * 2, Image.Resampling.LANCZOS).save(OUT / f"{asset_id}.portrait.png")
             entry["portrait"] = True
         elif image.size == (MAP_SIZE, MAP_SIZE):
             shutil.copyfile(src, OUT / f"{asset_id}.png")

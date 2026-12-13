@@ -77,40 +77,34 @@ func _build() -> void:
 		grid.columns = 2
 		grid.add_theme_constant_override("h_separation", 12)
 		grid.add_theme_constant_override("v_separation", 12)
-		var scroll := ScrollContainer.new()
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		scroll.custom_minimum_size = Vector2(0, 600)
-		scroll.add_child(grid)
-		body.add_child(scroll)
+		scroll_body(grid, 580)
 		for section in sections:
 			var card := _card(str(section.heading) if str(section.heading) != "" else "Notes", section.lines)
-			card.custom_minimum_size = Vector2(590, 0)
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.custom_minimum_size.x = 410
 			grid.add_child(card)
 		return
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 16)
-	body.add_child(top)
-	# Portrait and gods.
+	scroll_body(top, 402)
+	# Portrait and miscellaneous facts.
 	var left := VBoxContainer.new()
-	left.custom_minimum_size = Vector2(300, 0)
+	left.custom_minimum_size.x = 264
 	left.add_theme_constant_override("separation", 10)
 	top.add_child(left)
-	var portrait := TextureRect.new()
-	portrait.custom_minimum_size = Vector2(300, 220)
-	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var portrait := HeroPortrait.new()
+	portrait.custom_minimum_size.y = 255
 	var resolver := TileResolver.shared()
 	var map := screen.state.map
-	# Polymorphed: the monster the hero is now.
 	var avatar := resolver.hero_form_asset(map.cell(map.hero)) if map.hero.x >= 0 else ""
 	if avatar == "":
-		avatar = resolver.player_avatar_id(screen.state.character)
-	if avatar != "":
-		portrait.texture = resolver.portrait(avatar)
-		if not resolver.assets.get(avatar, {}).get("portrait", false):
-			portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST  # a monster's pixel-art tile
+		portrait.show_character(screen.state.character)
+	else:
+		portrait.art.texture = resolver.portrait(avatar)
+		portrait.art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	left.add_child(portrait)
-	left.add_child(_card("Background", _section("background")))
+	if not _section("miscellaneous").is_empty():
+		left.add_child(_card("Miscellaneous", _section("miscellaneous")))
 	# Basics and characteristics.
 	var middle := VBoxContainer.new()
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -122,15 +116,11 @@ func _build() -> void:
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 10)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(420, 600)
-	scroll.add_child(right)
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(scroll)
+	right.custom_minimum_size.x = 240
+	top.add_child(right)
 	for section in sections:
 		var heading := str(section.heading).to_lower()
-		if heading in ["background", "basics", "characteristics"]:
+		if heading in ["miscellaneous", "basics", "characteristics"]:
 			continue
 		right.add_child(_card(str(section.heading) if str(section.heading) != "" else "Notes", section.lines))
 
@@ -165,7 +155,7 @@ func _card(heading: String, lines: Array) -> Control:
 ## HP, energy, armor class and gold as tiles, from NetHack's sentences.
 func _basics() -> Control:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", 6)
 	var status := screen.state.status
 	var tiles := [
 		["Hit points", "%d / %d" % [status.number(StatusModel.Field.HP), status.number(StatusModel.Field.HPMAX)], UiTheme.BAD],
@@ -184,7 +174,7 @@ func _basics() -> Control:
 		value.text = str(t[1])
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		value.add_theme_font_override("font", UiTheme.bold_font())
-		value.add_theme_font_size_override("font_size", 24)
+		value.add_theme_font_size_override("font_size", 21 if value.text.length() < 8 else 17)
 		value.add_theme_color_override("font_color", (t[2] as Color).lightened(0.2))
 		column.add_child(value)
 		var label := Label.new()
@@ -232,10 +222,10 @@ func _characteristics() -> Control:
 			continue
 		var row := HBoxContainer.new()
 		row.name = "Stat_%s" % stat
-		row.add_theme_constant_override("separation", 10)
+		row.add_theme_constant_override("separation", 6)
 		var name := Label.new()
 		name.text = "%s  %s" % [STAT_SHORT[stat], stat.capitalize()]
-		name.custom_minimum_size = Vector2(170, 0)
+		name.custom_minimum_size = Vector2(126, 0)
 		name.add_theme_font_size_override("font_size", 16)
 		row.add_child(name)
 		var bar := CharacteristicBar.new()
@@ -244,7 +234,7 @@ func _characteristics() -> Control:
 		row.add_child(bar)
 		var value := Label.new()
 		value.text = str(values[stat])
-		value.custom_minimum_size = Vector2(70, 0)
+		value.custom_minimum_size = Vector2(49, 0)
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		value.add_theme_font_override("font", UiTheme.bold_font())
 		value.add_theme_font_size_override("font_size", 18)

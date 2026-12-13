@@ -67,6 +67,8 @@ func run() -> void:
 	# keys stay in it (they used to walk the hero behind it).
 	# At 150% the rows refit (they scroll), and Close stays on screen. The
 	# slider itself is moved, as a player would.
+	await click_control(settings.tabs.Display)
+	await get_tree().create_timer(0.25).timeout
 	var size_slider: HSlider = null
 	for row in settings.find_children("*", "HBoxContainer", true, false):
 		if row.get_child_count() > 1 and row.get_child(0) is Label and (row.get_child(0) as Label).text == "Interface size":
@@ -120,6 +122,8 @@ func run() -> void:
 	await get_tree().process_frame
 	var confirm := get_tree().get_first_node_in_group("blocking_modal")
 	expect(confirm != null, "Leaving the dungeon asks first")
+	if confirm:
+		expect(confirm.get_meta("safe_focus").has_focus(), "a closing palette never takes focus from Cancel")
 	var since := events.size()
 	await press(KEY_H, 104)
 	await get_tree().create_timer(0.3).timeout
@@ -138,6 +142,7 @@ func run() -> void:
 	palette = game.dialogs.active as CommandPalette
 	expect(palette.entries.any(func(e: Dictionary) -> bool: return e.get("cat") == "Recent" and e.get("id") == "search"), "Search shows under Recent")
 	await screenshot("palette-sections")
+	expect(palette.search.has_focus(), "the reopened command search accepts typing immediately")
 	palette.close()
 
 	await press(KEY_F2)
@@ -190,7 +195,7 @@ func run() -> void:
 
 	# Drop two things, step away and back: NetHack lists the pile.
 	mark()
-	# (NetHack's own D menus, as Partial stacks… reaches them.)
+	# (NetHack's own D menus, from the classic Drop several command.)
 	game.send_keys("D")
 	await wait_for_named("shim_select_menu")
 	var menu := game.dialogs.active as MenuDialog

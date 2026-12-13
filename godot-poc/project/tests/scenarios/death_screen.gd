@@ -16,6 +16,7 @@ func run() -> void:
 	var danger := game.danger
 	expect(danger.panel.visible, "the danger alert is up at %s HP" % game.state.status.hp())
 	await screenshot("dying")
+	expect(not game.hud.level_banner.visible, "the low health alert has the space above the map")
 
 	var dying := [false]
 	game.state.ending_started.connect(func() -> void: dying[0] = true, CONNECT_ONE_SHOT)

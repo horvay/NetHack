@@ -18,7 +18,17 @@ const TABS := [
 var app: App
 var outcome := "died"
 var _content: RichTextLabel
-var _tabs: HBoxContainer
+var _tabs: HFlowContainer
+var _scroll: ScrollContainer
+var _buttons: HFlowContainer
+var _margin := MarginContainer.new()
+var _row := HBoxContainer.new()
+var _hero := VBoxContainer.new()
+var _column := VBoxContainer.new()
+var _portrait := HeroPortrait.new()
+var _name_label := Label.new()
+var _headline_label := Label.new()
+var _epitaph_label := Label.new()
 var _state: GameState
 ## NetHack's xlogfile record of this run (points, death, maxlvl...).
 var _record: Dictionary = {}
@@ -75,104 +85,78 @@ func setup(p_app: App, summary: Dictionary) -> void:
 		"stopped": Color(0.7, 0.7, 0.8), "failed": Color(0.8, 0.5, 0.4), "crashed": Color(0.8, 0.5, 0.4), "escaped": Color(1.0, 0.9, 0.6), "ascended": Color(1.0, 0.92, 0.55)}[outcome]
 	root.add_child(backdrop)
 
-	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 64)
-	root.add_child(margin)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 48)
-	margin.add_child(row)
-
-	var hero := VBoxContainer.new()
-	hero.custom_minimum_size = Vector2(420, 0)
-	hero.add_theme_constant_override("separation", 10)
-	row.add_child(hero)
-	var portrait := TextureRect.new()
-	portrait.custom_minimum_size = Vector2(420, 560)
-	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(_margin)
+	_margin.add_child(_row)
+	_hero.add_theme_constant_override("separation", 7)
+	_hero.alignment = BoxContainer.ALIGNMENT_CENTER
+	_row.add_child(_hero)
 	var character: Dictionary = _state.character if _state else {}
-	var resolver := TileResolver.shared()
-	portrait.texture = resolver.portrait(resolver.player_avatar_id(character))
+	_portrait.show_character(character)
 	if outcome in ["died", "quit"]:
 		var gray := ShaderMaterial.new()
-		gray.shader = load("res://game/ui/grayscale.gdshader")
-		portrait.material = gray
-	hero.add_child(portrait)
-	var name_label := Label.new()
-	name_label.text = str(character.get("name", "The hero"))
-	name_label.theme_type_variation = "HeaderLabel"
-	name_label.add_theme_font_size_override("font_size", 40)
-	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hero.add_child(name_label)
-	var title_line := Label.new()
-	title_line.text = _state.status.title() if _state else ""
-	title_line.theme_type_variation = "CaptionLabel"
-	title_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hero.add_child(title_line)
-	var identity := Label.new()
-	identity.text = _identity(character)
-	identity.theme_type_variation = "CaptionLabel"
-	identity.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hero.add_child(identity)
-	if _state and _state.seed != "":
-		var seed_line := Label.new()
-		seed_line.text = "Dungeon seed %s" % _state.seed
-		seed_line.theme_type_variation = "CaptionLabel"
-		seed_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		seed_line.tooltip_text = "Start a new adventure with this seed to play the same dungeon."
-		hero.add_child(seed_line)
+		gray.shader = preload("res://game/ui/grayscale.gdshader")
+		_portrait.art.material = gray
+	_hero.add_child(_portrait)
+	_name_label.text = str(character.get("name", "The hero"))
+	_name_label.theme_type_variation = "HeaderLabel"
+	_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hero.add_child(_name_label)
+	if _state:
+		var title := _state.status.title()
+		var rank := title.find(" the ")
+		_hero_line(ItemText.sentence(title.substr(rank + 1) if rank >= 0 else title), UiTheme.INK)
+		_hero_line(_identity(character), UiTheme.INK_DIM)
+		if _state.seed != "":
+			_hero_line("Dungeon seed  " + _state.seed, UiTheme.GOLD_DIM)
 
-	var column := VBoxContainer.new()
-	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	column.add_theme_constant_override("separation", 14)
-	row.add_child(column)
-	var headline := Label.new()
-	headline.text = _headline(character)
-	headline.add_theme_font_override("font", UiTheme.heading_font())
-	headline.add_theme_font_size_override("font_size", 64)
-	headline.add_theme_color_override("font_color", UiTheme.BAD.lightened(0.1) if outcome == "died" else UiTheme.GOLD)
-	headline.add_theme_constant_override("outline_size", 10)
-	headline.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	column.add_child(headline)
-	var epitaph := Label.new()
-	epitaph.text = _epitaph(info)
-	epitaph.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	epitaph.add_theme_font_override("font", UiTheme.italic_font())
-	epitaph.add_theme_font_size_override("font_size", 26)
-	epitaph.add_theme_color_override("font_color", UiTheme.INK)
-	column.add_child(epitaph)
-	column.add_child(_stats_strip(info))
+	_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_row.add_child(_column)
+	_headline_label.text = _headline(character)
+	_headline_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_headline_label.add_theme_font_override("font", UiTheme.heading_font())
+	_headline_label.add_theme_color_override("font_color", UiTheme.BAD.lightened(0.1) if outcome == "died" else UiTheme.GOLD)
+	_headline_label.add_theme_constant_override("outline_size", 5)
+	_headline_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.72))
+	_column.add_child(_headline_label)
+	_epitaph_label.text = _epitaph(info)
+	_epitaph_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_epitaph_label.add_theme_font_override("font", UiTheme.italic_font())
+	_column.add_child(_epitaph_label)
+	if _state and _state.prompted:
+		_column.add_child(_stats_strip(info))
 
-	_tabs = HBoxContainer.new()
-	_tabs.add_theme_constant_override("separation", 6)
-	column.add_child(_tabs)
+	_tabs = HFlowContainer.new()
+	_tabs.add_theme_constant_override("h_separation", 6)
+	_tabs.add_theme_constant_override("v_separation", 6)
+	_column.add_child(_tabs)
 	var panel := PanelContainer.new()
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", UiTheme.panel_style(Color(0.04, 0.042, 0.056, 0.88), Color(UiTheme.GOLD, 0.25), 12, 1, 20))
-	column.add_child(panel)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
+	UiTheme.frame(panel, 16)
+	_column.add_child(panel)
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(_scroll)
 	_content = RichTextLabel.new()
 	_content.bbcode_enabled = true
 	_content.fit_content = true
+	_content.scroll_active = false
 	_content.add_theme_font_override("bold_font", UiTheme.bold_font())
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.add_theme_font_override("normal_font", UiTheme.body_font())
 	_content.add_theme_font_size_override("normal_font_size", 19)
 	_content.add_theme_color_override("default_color", UiTheme.INK)
-	scroll.add_child(_content)
+	_scroll.add_child(_content)
 	_build_tabs()
 
-	var buttons := HBoxContainer.new()
-	buttons.add_theme_constant_override("separation", 12)
-	column.add_child(buttons)
+	_buttons = HFlowContainer.new()
+	_buttons.add_theme_constant_override("h_separation", 10)
+	_buttons.add_theme_constant_override("v_separation", 6)
+	_column.add_child(_buttons)
 	var checkpoints: Array = app.session.catalog().checkpoints() if outcome == "crashed" else []
 	if not checkpoints.is_empty():
-		_add_button(buttons, "Recover this run", true, func() -> void:
+		_add_button("Recover this run", true, func() -> void:
 			# The title's recovery: the tool check, the "replace the saved
 			# game?" question and the messages.
 			queue_free()
@@ -181,38 +165,73 @@ func setup(p_app: App, summary: Dictionary) -> void:
 				(app.title as TitleScreen)._recover(checkpoints[0]))
 	match outcome:
 		"saved", "failed", "crashed", "stopped":
-			_add_button(buttons, "Back to title", checkpoints.is_empty(), func() -> void:
+			_add_button("Back to title", checkpoints.is_empty(), func() -> void:
 				queue_free()
 				app.show_title())
 			if outcome != "saved" and outcome != "failed":
-				_add_button(buttons, "New adventure", false, func() -> void:
+				_add_button("New adventure", false, func() -> void:
 					queue_free()
 					app.show_character_creation())
 		_:
-			_add_button(buttons, "New adventure", true, func() -> void:
+			_add_button("New adventure", true, func() -> void:
 				queue_free()
 				app.show_character_creation())
-			_add_button(buttons, "Title screen", false, func() -> void:
+			_add_button("Title screen", false, func() -> void:
 				queue_free()
 				app.show_title())
-	_add_button(buttons, "Quit", false, func() -> void: get_tree().quit())
+	_add_button("Quit", false, func() -> void: app.quit_handler.call())
 
-	root.modulate.a = 0.0
-	root.create_tween().tween_property(root, "modulate:a", 1.0, 1.2).set_trans(Tween.TRANS_SINE)
+	root.resized.connect(_layout.bind(root))
+	_layout(root)
+	if Motion.enabled():
+		root.modulate.a = 0.0
+		root.create_tween().tween_property(root, "modulate:a", 1.0, 0.48).set_trans(Tween.TRANS_SINE)
 
 
-func _add_button(box: HBoxContainer, text: String, primary: bool, callback: Callable) -> void:
+func _layout(root: Control) -> void:
+	var compact := root.size.y < 810
+	var gap := 20 if compact else 46
+	var side := maxi(gap, int((root.size.x - 1660) * 0.5))
+	var top := maxi(gap, int((root.size.y - 936) * 0.5))
+	for edge in ["left", "right", "top", "bottom"]:
+		_margin.add_theme_constant_override("margin_" + edge, side if edge in ["left", "right"] else top)
+	_row.add_theme_constant_override("separation", gap)
+	_column.add_theme_constant_override("separation", 8 if compact else 16)
+	var width := minf(root.size.x - 2 * side, 1660)
+	var hero_width := minf(0.29 * width, root.size.y * 0.51)
+	_hero.custom_minimum_size.x = hero_width
+	_portrait.custom_minimum_size.y = hero_width
+	_name_label.add_theme_font_size_override("font_size", 26 if compact else 36)
+	var font := UiTheme.heading_font()
+	var scale := (width - hero_width - gap - 8) / maxf(1, font.get_string_size(_headline_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 100).x)
+	_headline_label.add_theme_font_size_override("font_size", clampi(floori(100 * scale), 28, 42 if compact else 62))
+	_epitaph_label.add_theme_font_size_override("font_size", 20 if compact else 25)
+	for button in _tabs.get_children():
+		button.add_theme_font_size_override("font_size", 16 if compact else 18)
+		button.custom_minimum_size.y = 36 if compact else 44
+	for button in _buttons.get_children():
+		button.custom_minimum_size = Vector2(145 if compact else 198, 46 if compact else 56)
+
+
+func _hero_line(text: String, color: Color) -> void:
+	if text == "":
+		return
+	var line := UiTheme.caption(text, color, 18)
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hero.add_child(line)
+
+
+func _add_button(text: String, primary: bool, callback: Callable) -> void:
 	var button := Button.new()
 	button.name = text.replace(" ", "")
 	button.text = text
-	button.custom_minimum_size = Vector2(260 if primary else 180, 58)
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	if primary:
-		button.add_theme_font_override("font", UiTheme.heading_font())
-		button.add_theme_stylebox_override("normal", UiTheme.button_style(Color("3a2c12"), UiTheme.GOLD, 10))
-		button.add_theme_color_override("font_color", UiTheme.GOLD.lightened(0.3))
+		UiTheme.accent_button(button)
 		button.grab_focus.call_deferred()
 	button.pressed.connect(callback)
-	box.add_child(button)
+	_buttons.add_child(button)
 
 
 ## "Lawful female human Valkyrie", from the -u character spec.
@@ -272,7 +291,7 @@ func _epitaph(info: Dictionary) -> String:
 
 func _stats_strip(info: Dictionary) -> Control:
 	var strip := HBoxContainer.new()
-	strip.add_theme_constant_override("separation", 34)
+	strip.add_theme_constant_override("separation", 8)
 	if _state == null:
 		return strip
 	var status := _state.status
@@ -285,18 +304,25 @@ func _stats_strip(info: Dictionary) -> Control:
 		["Turns", str(int(info.get("moves", status.turn())))],
 	])
 	for fact in facts:
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel", UiTheme.inset_style(7))
+		strip.add_child(tile)
 		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 2)
+		tile.add_child(box)
 		var label := Label.new()
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.text = fact[0]
 		label.theme_type_variation = "CaptionLabel"
 		box.add_child(label)
 		var value := Label.new()
 		value.text = str(fact[1]) if str(fact[1]) != "" else "—"
 		value.add_theme_font_override("font", UiTheme.heading_font())
-		value.add_theme_font_size_override("font_size", 30)
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		value.add_theme_font_size_override("font_size", 24 if value.text.length() <= 6 else 18)
 		value.add_theme_color_override("font_color", UiTheme.GOLD)
 		box.add_child(value)
-		strip.add_child(box)
 	return strip
 
 
@@ -311,7 +337,8 @@ func _build_tabs() -> void:
 			first = tab[0]
 		var button := Button.new()
 		button.text = tab[1]
-		button.custom_minimum_size = Vector2(0, 42)
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		button.set_meta("tab", tab[0])
 		button.pressed.connect(_show.bind(tab[0]))
 		_tabs.add_child(button)
 	if first != "":
@@ -360,14 +387,13 @@ func _show(key: String) -> void:
 			out.append("\n[color=#e2b65f][b]%s[/b][/color]" % line)
 		else:
 			out.append(line)
+	_scroll.scroll_vertical = 0
 	_content.text = "\n".join(out).strip_edges()
-	for i in _tabs.get_child_count():
-		var button: Button = _tabs.get_child(i)
-		var match_key := ""
-		for tab in TABS:
-			if tab[1] == button.text:
-				match_key = tab[0]
-		if match_key == key:
-			button.add_theme_stylebox_override("normal", UiTheme.button_style(Color("2c2414"), Color(UiTheme.GOLD, 0.85), 6))
+	for button: Button in _tabs.get_children():
+		if button.get_meta("tab") == key:
+			UiTheme.accent_button(button, UiTheme.TEAL)
 		else:
 			button.remove_theme_stylebox_override("normal")
+			button.remove_theme_stylebox_override("hover")
+			button.remove_theme_font_override("font")
+			button.remove_theme_color_override("font_color")

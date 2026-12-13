@@ -90,8 +90,10 @@ static func search(query: String) -> Array:
 		var hay := "%s %s %s %s" % [label, command.get("aliases", ""), command.cat.to_lower(), str(command.key).to_lower()]
 		var key := str(command.key).to_lower()
 		var score := -1
-		if label == needle or key == needle:
+		if str(command.key) == query.strip_edges() or label == needle:
 			score = 0
+		elif key == needle:
+			score = 1
 		elif label.begins_with(needle):
 			score = 1
 		elif label.contains(needle):

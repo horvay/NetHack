@@ -56,8 +56,8 @@ extern int doshimequipmentchange(void);
 extern void ground_transfer_set_request(unsigned int, const char *, int, int, const char *);
 extern boolean ground_transfer_result_available(void);
 extern void ground_transfer_take_result(boolean *, unsigned int *, int *, int *, char *, size_t, char *, size_t, char *, size_t);
-extern void container_transfer_set_request(unsigned int, unsigned int, const char *, const char *);
-extern void container_transfer_add_item(unsigned int);
+extern void container_transfer_set_request(unsigned int, unsigned int, unsigned int, const char *, const char *);
+extern void container_transfer_add_item(unsigned int, unsigned int);
 extern boolean container_transfer_result_available(void);
 extern void container_transfer_take_result(boolean *, unsigned int *, unsigned int *, char *, size_t, char *, size_t, char *, size_t);
 extern void container_snapshot_set_request(unsigned int, const char *);
@@ -1619,7 +1619,7 @@ static void handle_container_transfer_line(const char *line) {
     char reason[192] = "";
     if (!json_line_is_single_object(line)) { emit_container_transfer_rejected("", "", "", "container-transfer wrapper must be one well-formed JSON object"); return; }
     if (!wrapper || json_direct_object_field(wrapper, "command", &command_obj, reason, sizeof reason) != 1) { emit_container_transfer_rejected("", "", "", reason[0] ? reason : "container-transfer wrapper requires nested command object"); return; }
-    static const char *critical[] = { "protocol", "commandType", "commandId", "containerId", "itemId" };
+    static const char *critical[] = { "protocol", "commandType", "commandId", "containerId", "itemId", "moreItemIds", "itemCounts" };
     for (size_t i = 0; i < sizeof(critical) / sizeof(critical[0]); ++i) {
         if (json_direct_field_count(wrapper, critical[i]) > 0) { snprintf(reason, sizeof reason, "wrapper-level %s cannot satisfy nested command validation", critical[i]); emit_container_transfer_rejected("", "", "", reason); return; }
         if (json_direct_field_count(command_obj, critical[i]) > 1) { snprintf(reason, sizeof reason, "duplicate %s field", critical[i]); emit_container_transfer_rejected("", "", "", reason); return; }
@@ -1637,12 +1637,35 @@ static void handle_container_transfer_line(const char *line) {
     unsigned int container_id = 0U, item_id = 0U;
     if (json_direct_uint_field(payload_obj, "containerId", &container_id, reason, sizeof reason) < 0
         || json_direct_uint_field(payload_obj, "itemId", &item_id, reason, sizeof reason) < 0) { emit_container_transfer_rejected_dir(command_id, transaction_id, transfer_id, direction, reason); return; }
-    if (json_direct_field_count(command_obj, "containerId") || json_direct_field_count(command_obj, "itemId")) { emit_container_transfer_rejected_dir(command_id, transaction_id, transfer_id, direction, "containerId and itemId must be payload fields only"); return; }
+    if (json_direct_field_count(command_obj, "containerId") || json_direct_field_count(command_obj, "itemId")
+        || json_direct_field_count(command_obj, "moreItemIds") || json_direct_field_count(command_obj, "itemCounts")) {
+        emit_container_transfer_rejected_dir(command_id, transaction_id, transfer_id, direction, "container items and counts must be payload fields only");
+        return;
+    }
     /* Further stacks for the same direction, moved in the same command and
      * turn as NetHack's own loot menu moves several. */
     unsigned int more_ids[256];
     int more_count = json_direct_uint_array_field(payload_obj, "moreItemIds", more_ids, 256, reason, sizeof reason);
     if (more_count < 0) { emit_container_transfer_rejected_dir(command_id, transaction_id, transfer_id, direction, reason); return; }
+    /* Counts, if present, are positive and in [itemId, ...moreItemIds]
+     * order. Never turn a malformed partial move into a whole-stack move. */
+    unsigned int counts[257] = {0};
+    if (json_direct_field_count(payload_obj, "itemCounts")) {
+        int num = json_direct_uint_array_field(payload_obj, "itemCounts", counts, 257, reason, sizeof reason);
+        if (num != more_count + 1) {
+            emit_container_transfer_rejected_dir(command_id, transaction_id, transfer_id, direction,
+                reason[0] ? reason : "itemCounts requires one positive count per selected stack");
+            return;
+        }
+    }
+    for (int i = 0; i < more_count; ++i) {
+        for (int j = -1; j < i; ++j) {
+            if (more_ids[i] == (j < 0 ? item_id : more_ids[j])) {
+                emit_container_transfer_rejected_dir(command_id, transaction_id, transfer_id, direction, "each stack can be selected only once");
+                return;
+            }
+        }
+    }
     if (strcmp(protocol, "nethack-electron-ui/v2")) { emit_container_transfer_rejected_dir(command_id, transaction_id, transfer_id, direction, "protocol must be nethack-electron-ui/v2"); return; }
     if (!command_id[0]) { emit_container_transfer_rejected_dir(command_id, transaction_id, transfer_id, direction, "container.transfer requires commandId"); return; }
     if (strcmp(command_type, "container.transfer")) { emit_container_transfer_rejected_dir(command_id, transaction_id, transfer_id, direction, "commandType must be container.transfer"); return; }
@@ -1664,9 +1687,9 @@ static void handle_container_transfer_line(const char *line) {
     snprintf(active_container_transfer.transfer_id, sizeof active_container_transfer.transfer_id, "%s", transfer_id[0] ? transfer_id : (transaction_id[0] ? transaction_id : command_id));
     snprintf(active_container_transfer.session_id, sizeof active_container_transfer.session_id, "%s", session_id);
     snprintf(active_transaction_id, sizeof active_transaction_id, "%s", active_container_transfer.transfer_id);
-    container_transfer_set_request(active_container_transfer.container_id, active_container_transfer.item_id, active_container_transfer.direction, active_transaction_id);
+    container_transfer_set_request(active_container_transfer.container_id, active_container_transfer.item_id, counts[0], active_container_transfer.direction, active_transaction_id);
     for (int i = 0; i < more_count; ++i)
-        container_transfer_add_item(more_ids[i]);
+        container_transfer_add_item(more_ids[i], counts[i + 1]);
     emit_active_direct_command_lifecycle_start(
         BRIDGE_DIRECT_COMMAND_CONTAINER_TRANSFER, "accepted", NULL);
     fputs(",\"transferId\":\"", stdout); json_escape(stdout, active_container_transfer.transfer_id); fputs("\"", stdout);
@@ -3351,6 +3374,7 @@ static void emit_container_contents_snapshot_for(struct obj *container, const ch
     char fallback_session[96];
     snprintf(fallback_session, sizeof fallback_session, "container-%u", container->o_id);
     emit_event_start("shim_container_contents_snapshot");
+    fputs(",\"supportsItemCounts\":true", stdout);
     fprintf(stdout, ",\"revision\":%lu,\"sessionId\":\"", revision);
     json_escape(stdout, session_id && *session_id ? session_id : fallback_session);
     fputs("\",\"container\":{\"publicId\":\"", stdout);

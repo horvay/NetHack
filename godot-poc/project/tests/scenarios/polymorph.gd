@@ -36,6 +36,13 @@ func run() -> void:
 			await press(KEY_ESCAPE)
 			await get_tree().create_timer(0.2).timeout
 
+	# Sight returning repaints terrain during a delay_output sequence. A
+	# floor redraw must never appear above the level as a spinning object.
+	var aerial_sprites := []
+	var watch := func(node: Node) -> void:
+		if node is Sprite2D and not is_zero_approx(node.rotation):
+			aerial_sprites.append(node.position)
+	game.world.floaters.child_entered_tree.connect(watch)
 	# Back in their own form (#monster isn't needed: wait out the polymorph).
 	for i in 60:
 		if game.state.map.cell(game.state.map.hero).get("heroForm", "") == "":
@@ -51,6 +58,8 @@ func run() -> void:
 		expect(game.world.actors.actors.hero.asset == own and game.hud.portrait_asset == own, "the hero's own look is back (%s, %s)" % [game.world.actors.actors.hero.asset, game.hud.portrait_asset])
 		expect(game.hud._stat_labels["Lv"].text == "Lv 1", "the HUD shows the experience level again (%s)" % game.hud._stat_labels["Lv"].text)
 		await screenshot("own-form")
+	game.world.floaters.child_entered_tree.disconnect(watch)
+	expect(aerial_sprites.is_empty(), "no rotating tiles while sight returns (%s)" % [aerial_sprites])
 
 
 func _quaff_polymorph() -> void:

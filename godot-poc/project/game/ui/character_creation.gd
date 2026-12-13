@@ -1,201 +1,223 @@
 class_name CharacterCreation
 extends CanvasLayer
-## Forge a hero: role cards on the left, the hero's portrait and story in
-## the middle, race/gender/alignment and name on the right. Only legal
-## NetHack combinations can be chosen.
+## One page, with a legal and playable choice ready from the start.
+## Controls stay in the tree when a choice changes, preserving pad focus.
+
+const DEFAULTS := {"role": "Val", "race": "Hum", "gender": "Fem", "align": "Neu", "name": ""}
 
 var app: App
-var selection := {"role": "Val", "race": "Hum", "gender": "Fem", "align": "Neu", "name": ""}
-var root: Control
-var role_grid: GridContainer
-var portrait: TextureRect
-var role_title: Label
-var role_blurb: Label
-var role_meta: Label
-var race_row: HBoxContainer
-var gender_row: HBoxContainer
-var align_row: HBoxContainer
-var name_field: LineEdit
-var seed_field: LineEdit
-var warning: Label
-var _role_buttons: Dictionary = {}
+var selection := DEFAULTS.duplicate()
+var root := Control.new()
+var role_grid := GridContainer.new()
+var portrait := HeroPortrait.new()
+var role_title := UiTheme.section("")
+var role_blurb := UiTheme.caption("", UiTheme.INK, 21)
+var role_meta := UiTheme.caption("", UiTheme.TEAL, 18)
+var name_field := LineEdit.new()
+var seed_field := LineEdit.new()
+var warning := UiTheme.caption("", UiTheme.WARN)
+var begin := Button.new()
+var back := Button.new()
+var _role_buttons := {}
+var _choices := {}
+var _margin := MarginContainer.new()
+var _outer := VBoxContainer.new()
+var _row := HBoxContainer.new()
+var _heading := UiTheme.section("Choose your hero")
+var _left := PanelContainer.new()
+var _right := PanelContainer.new()
+var _fields := VBoxContainer.new()
+var _shuffle := Button.new()
+var _roll := Button.new()
+var _form_note := UiTheme.caption("", UiTheme.INK_DIM)
+var _reserved := {}
+var _typed_name := false
 
 
 func setup(p_app: App) -> void:
 	app = p_app
-	selection = CharacterOptions.normalize(selection)
-	selection.name = CharacterOptions.random_name(selection.gender)
-	root = Control.new()
+	_reserved = _save_names(app.session.catalog())
+	selection.name = available_name(_reserved, selection.gender)
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.theme = UiTheme.theme()
 	add_child(root)
-	var backdrop := DungeonBackdrop.new()
-	backdrop.tint = Color(0.8, 0.85, 1.0)
-	root.add_child(backdrop)
-
-	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 56)
-	root.add_child(margin)
-	var outer := VBoxContainer.new()
-	outer.add_theme_constant_override("separation", 18)
-	margin.add_child(outer)
+	root.add_child(DungeonBackdrop.new())
+	_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(_margin)
+	_margin.add_child(_outer)
 	var header := HBoxContainer.new()
-	outer.add_child(header)
-	var title := Label.new()
-	title.text = "Choose your hero"
-	title.theme_type_variation = "HeaderLabel"
-	title.add_theme_font_size_override("font_size", 44)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(title)
-	var back := Button.new()
+	_outer.add_child(header)
+	_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_heading)
 	back.text = "Back"
-	back.custom_minimum_size = Vector2(120, 46)
-	back.pressed.connect(func() -> void: app.show_title())
+	back.custom_minimum_size = Vector2(110, 42)
+	back.pressed.connect(app.show_title)
 	header.add_child(back)
+	_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_outer.add_child(_row)
+	_row.add_child(_left)
+	_build_roles()
+	_build_portrait()
+	_row.add_child(_right)
+	_build_fields()
+	root.resized.connect(_layout)
+	_layout()
+	_refresh()
+	begin.grab_focus.call_deferred()
 
-	var row := HBoxContainer.new()
-	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 28)
-	outer.add_child(row)
 
-	var roles_panel := _panel()
-	roles_panel.custom_minimum_size = Vector2(560, 0)
-	row.add_child(roles_panel)
-	var roles_col := VBoxContainer.new()
-	roles_panel.add_child(roles_col)
-	roles_col.add_child(_section("Role"))
-	role_grid = GridContainer.new()
-	role_grid.columns = 3
-	role_grid.add_theme_constant_override("h_separation", 10)
-	role_grid.add_theme_constant_override("v_separation", 10)
-	roles_col.add_child(role_grid)
+func _build_roles() -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	_left.add_child(box)
+	box.add_child(UiTheme.section("Role"))
+	role_grid.columns = 2
+	role_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(role_grid)
 	for role in CharacterOptions.ROLE_ORDER:
 		var button := Button.new()
-		# Tall tiles, portrait above the name, filling the role panel.
-		button.custom_minimum_size = Vector2(170, 150)
-		button.text = CharacterOptions.ROLES[role].label
-		button.focus_mode = Control.FOCUS_ALL
-		button.add_theme_font_size_override("font_size", 19)
-		button.expand_icon = true
-		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		button.add_theme_constant_override("icon_max_width", 84)
+		button.toggle_mode = true
+		button.tooltip_text = CharacterOptions.ROLES[role].blurb
 		button.pressed.connect(_pick.bind("role", role))
-		role_grid.add_child(button)
 		_role_buttons[role] = button
+		role_grid.add_child(button)
+	_shuffle.text = "Surprise me"
+	_shuffle.tooltip_text = "Choose a random hero"
+	_shuffle.icon = TileResolver.shared().texture("crystal-ball")
+	_shuffle.pressed.connect(_randomize)
+	role_grid.add_child(_shuffle)
+	for button in role_grid.get_children():
+		button.expand_icon = true
+		button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
+
+func _build_portrait() -> void:
 	var middle := VBoxContainer.new()
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	middle.add_theme_constant_override("separation", 8)
-	row.add_child(middle)
-	portrait = TextureRect.new()
+	_row.add_child(middle)
 	portrait.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	portrait.custom_minimum_size = Vector2(0, 520)
-	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	middle.add_child(portrait)
-	role_title = Label.new()
-	role_title.theme_type_variation = "HeaderLabel"
-	role_title.add_theme_font_size_override("font_size", 34)
-	role_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	middle.add_child(role_title)
-	role_meta = Label.new()
-	role_meta.theme_type_variation = "CaptionLabel"
-	role_meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	middle.add_child(role_meta)
-	role_blurb = Label.new()
-	role_blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	role_blurb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	role_blurb.add_theme_font_size_override("font_size", 20)
-	role_blurb.custom_minimum_size = Vector2(420, 0)
-	middle.add_child(role_blurb)
+	for label in [role_title, role_meta, role_blurb]:
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.add_theme_constant_override("outline_size", 4)
+		label.add_theme_color_override("font_outline_color", Color("030b10be"))
+		middle.add_child(label)
 
-	var right_panel := _panel()
-	right_panel.custom_minimum_size = Vector2(470, 0)
-	row.add_child(right_panel)
-	var right := VBoxContainer.new()
-	right.add_theme_constant_override("separation", 12)
-	right_panel.add_child(right)
-	right.add_child(_section("Race"))
-	race_row = HBoxContainer.new()
-	race_row.add_theme_constant_override("separation", 6)
-	right.add_child(race_row)
-	right.add_child(_section("Gender"))
-	gender_row = HBoxContainer.new()
-	gender_row.add_theme_constant_override("separation", 6)
-	right.add_child(gender_row)
-	right.add_child(_section("Alignment"))
-	align_row = HBoxContainer.new()
-	align_row.add_theme_constant_override("separation", 6)
-	right.add_child(align_row)
-	right.add_child(_section("Name"))
+
+func _build_fields() -> void:
+	_right.add_child(_fields)
+	_fields.add_child(UiTheme.section("Name"))
 	var name_row := HBoxContainer.new()
-	right.add_child(name_row)
-	name_field = LineEdit.new()
+	_fields.add_child(name_row)
 	name_field.max_length = 24
-	name_field.custom_minimum_size = Vector2(0, 48)
 	name_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_field.text = selection.name
-	name_field.text_changed.connect(func(t: String) -> void:
-		selection.name = t
+	name_field.select_all_on_focus = true
+	name_field.placeholder_text = "Hero name"
+	name_field.text_changed.connect(func(value: String) -> void:
+		selection.name = value
+		_typed_name = true
 		_check_name())
 	name_row.add_child(name_field)
-	var dice := Button.new()
-	dice.text = "Random"
-	dice.tooltip_text = "Pick a random name"
-	dice.custom_minimum_size = Vector2(100, 48)
-	dice.pressed.connect(func() -> void:
-		name_field.text = CharacterOptions.random_name(selection.gender)
-		selection.name = name_field.text
-		_check_name())
-	name_row.add_child(dice)
-	right.add_child(_section("Seed (optional)"))
-	seed_field = LineEdit.new()
-	seed_field.placeholder_text = "Leave empty for a fresh dungeon"
-	seed_field.custom_minimum_size = Vector2(0, 44)
-	right.add_child(seed_field)
-	warning = Label.new()
+	_roll.text = "Random"
+	_roll.tooltip_text = "Pick an unused name"
+	_roll.pressed.connect(_random_name)
+	name_row.add_child(_roll)
 	warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	warning.add_theme_color_override("font_color", UiTheme.WARN)
-	right.add_child(warning)
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right.add_child(spacer)
-	var random_hero := Button.new()
-	random_hero.text = "Surprise me"
-	random_hero.custom_minimum_size = Vector2(0, 46)
-	random_hero.pressed.connect(_randomize)
-	right.add_child(random_hero)
-	var begin := Button.new()
+	_fields.add_child(warning)
+	_choice_row("Race", "race", CharacterOptions.RACES)
+	_choice_row("Gender", "gender", CharacterOptions.GENDERS)
+	_choice_row("Alignment", "align", CharacterOptions.ALIGNS)
+	_form_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_fields.add_child(_form_note)
+	var gap := Control.new()
+	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_fields.add_child(gap)
+	_fields.add_child(UiTheme.section("Dungeon seed"))
+	seed_field.placeholder_text = "Optional  ·  blank for random"
+	seed_field.clear_button_enabled = true
+	_fields.add_child(seed_field)
 	begin.name = "Begin"
 	begin.text = "Begin the descent"
-	begin.custom_minimum_size = Vector2(0, 64)
+	UiTheme.icon_button(begin, "stairs-down-action-icon", 28)
+	UiTheme.accent_button(begin)
 	begin.add_theme_font_override("font", UiTheme.heading_font())
-	begin.add_theme_font_size_override("font_size", 24)
-	begin.add_theme_stylebox_override("normal", UiTheme.button_style(Color("3a2c12"), UiTheme.GOLD, 10))
-	begin.add_theme_stylebox_override("hover", UiTheme.button_style(Color("4d3a17"), UiTheme.GOLD.lightened(0.3), 10))
-	begin.add_theme_color_override("font_color", UiTheme.GOLD.lightened(0.35))
 	begin.pressed.connect(_begin)
-	right.add_child(begin)
-	_refresh()
+	_fields.add_child(begin)
 
 
-func _panel() -> PanelContainer:
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UiTheme.panel_style(Color(0.04, 0.042, 0.056, 0.86), Color(UiTheme.GOLD, 0.25), 14, 1, 24))
-	return panel
+func _choice_row(title: String, field: String, options: Dictionary) -> void:
+	_fields.add_child(UiTheme.section(title))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	_fields.add_child(row)
+	var buttons := {}
+	for key in options:
+		var button := Button.new()
+		button.text = options[key].label if field == "race" else options[key]
+		button.toggle_mode = true
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		button.pressed.connect(_pick.bind(field, key))
+		buttons[key] = button
+		row.add_child(button)
+	_choices[field] = buttons
 
 
-func _section(text: String) -> Label:
-	var label := Label.new()
-	label.text = text.to_upper()
-	label.add_theme_font_override("font", UiTheme.heading_font())
-	label.add_theme_font_size_override("font_size", 15)
-	label.add_theme_color_override("font_color", UiTheme.GOLD_DIM.lightened(0.25))
-	return label
+func _layout() -> void:
+	var view := root.size
+	var short := view.y < 770
+	var narrow := view.x < 1380
+	var margin := 16 if short else clampi(roundi(view.x * 0.03), 24, 88)
+	for side in ["left", "right", "top", "bottom"]:
+		_margin.add_theme_constant_override("margin_" + side, margin)
+	_outer.add_theme_constant_override("separation", 9 if short else 22)
+	_row.add_theme_constant_override("separation", 12 if narrow else 32)
+	_heading.add_theme_font_size_override("font_size", 30 if short else 44)
+	_left.custom_minimum_size.x = maxf(326, view.x * 0.30)
+	_right.custom_minimum_size.x = maxf(348, view.x * 0.27)
+	for panel in [_left, _right]:
+		UiTheme.frame(panel, 12 if narrow else 22)
+	var spacing := 5 if short else 10
+	role_grid.add_theme_constant_override("h_separation", spacing)
+	role_grid.add_theme_constant_override("v_separation", spacing)
+	_fields.add_theme_constant_override("separation", 6 if short else 13)
+	role_title.add_theme_font_size_override("font_size", 29 if short else 39)
+	role_meta.add_theme_font_size_override("font_size", 17 if narrow else 20)
+	role_blurb.add_theme_font_size_override("font_size", 18 if narrow else 22)
+	role_blurb.custom_minimum_size.y = 99 if short else 132
+	for button in role_grid.get_children():
+		button.add_theme_font_size_override("font_size", 16 if narrow else 20)
+		button.add_theme_constant_override("icon_max_width", 29 if narrow else 54)
+		button.add_theme_constant_override("h_separation", 6 if narrow else 10)
+		_compact(button, narrow)
+	for group in _choices.values():
+		for button in group.values():
+			button.custom_minimum_size.y = 38 if short else 51
+			button.add_theme_font_size_override("font_size", 16 if narrow else 18)
+			_compact(button, narrow)
+	seed_field.add_theme_font_size_override("font_size", 16 if narrow else 18)
+	for field in [name_field, seed_field, _roll]:
+		field.custom_minimum_size.y = 38 if short else 48
+	begin.custom_minimum_size.y = 49 if short else 66
+	begin.add_theme_font_size_override("font_size", 19 if narrow else 24)
+
+
+func _compact(button: Button, on: bool) -> void:
+	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		if on:
+			var style := UiTheme.theme().get_stylebox("pressed" if state == "hover_pressed" else state, "Button").duplicate() as StyleBoxFlat
+			style.content_margin_left = 5
+			style.content_margin_right = 5
+			button.add_theme_stylebox_override(state, style)
+		else:
+			button.remove_theme_stylebox_override(state)
 
 
 func _pick(field: String, value: String) -> void:
@@ -210,119 +232,113 @@ func _refresh() -> void:
 		var button: Button = _role_buttons[role]
 		var sample := CharacterOptions.normalize({"role": role, "race": selection.race, "gender": selection.gender})
 		button.icon = resolver.texture(resolver.player_avatar_id(sample))
-		if role == selection.role:
-			button.add_theme_stylebox_override("normal", UiTheme.button_style(Color("2c2414"), Color(UiTheme.GOLD, 0.9), 8))
-			button.add_theme_color_override("font_color", UiTheme.GOLD.lightened(0.25))
-		else:
-			button.remove_theme_stylebox_override("normal")
-			button.remove_theme_color_override("font_color")
-	_fill_choices(race_row, CharacterOptions.RACES.keys(), CharacterOptions.races_for(selection.role), "race", func(k: String) -> String: return CharacterOptions.RACES[k].label)
-	_fill_choices(gender_row, CharacterOptions.GENDERS.keys(), CharacterOptions.genders_for(selection.role), "gender", func(k: String) -> String: return CharacterOptions.GENDERS[k])
-	_fill_choices(align_row, CharacterOptions.ALIGNS.keys(), CharacterOptions.aligns_for(selection.role, selection.race), "align", func(k: String) -> String: return CharacterOptions.ALIGNS[k])
+		button.text = _role_label(sample)
+		_selected(button, role == selection.role)
+	var allowed := {
+		"race": CharacterOptions.races_for(selection.role),
+		"gender": CharacterOptions.genders_for(selection.role),
+		"align": CharacterOptions.aligns_for(selection.role, selection.race)
+	}
+	for field in _choices:
+		var group: Dictionary = _choices[field]
+		for key in group:
+			var button: Button = group[key]
+			button.disabled = not allowed[field].has(key)
+			button.tooltip_text = "Unavailable for this role and race" if button.disabled else ""
+			_selected(button, key == selection[field])
+	portrait.show_character(selection)
 	var role_info: Dictionary = CharacterOptions.ROLES[selection.role]
-	var new_portrait := resolver.portrait(resolver.player_avatar_id(selection))
-	if new_portrait != portrait.texture:
-		portrait.texture = new_portrait
-		portrait.modulate.a = 0.0
-		portrait.create_tween().tween_property(portrait, "modulate:a", 1.0, 0.25)
-	role_title.text = role_info.label
-	role_meta.text = "%s   ·   Difficulty: %s" % [CharacterOptions.describe(selection), role_info.difficulty]
+	role_title.text = _role_label(selection)
+	role_meta.text = "Recommended for a first game" if selection.role == "Val" else "%s start" % role_info.difficulty
 	role_blurb.text = role_info.blurb
+	_form_note.text = "Your role and race determine which choices are available."
 	_check_name()
 
 
-func _fill_choices(row: HBoxContainer, all_keys: Array, allowed: Array, field: String, label_of: Callable) -> void:
-	for child in row.get_children():
-		child.queue_free()
-	for key in all_keys:
-		var button := Button.new()
-		button.text = label_of.call(key)
-		button.custom_minimum_size = Vector2(0, 44)
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.focus_mode = Control.FOCUS_ALL
-		button.disabled = not allowed.has(key)
-		if not allowed.has(key):
-			button.tooltip_text = "Not available to this role"
-		if selection.get(field) == key:
-			button.add_theme_stylebox_override("normal", UiTheme.button_style(Color("2c2414"), Color(UiTheme.GOLD, 0.9), 6))
-			button.add_theme_color_override("font_color", UiTheme.GOLD.lightened(0.25))
-		button.pressed.connect(_pick.bind(field, key))
-		row.add_child(button)
-	# Why some choices are off, in plain view rather than a tooltip.
-	if not _reasons.has(field):
-		var caption := Label.new()
-		caption.theme_type_variation = "CaptionLabel"
-		caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		row.get_parent().add_child(caption)
-		row.get_parent().move_child(caption, row.get_index() + 1)
-		_reasons[field] = caption
-	var blocked := all_keys.filter(func(k: Variant) -> bool: return not allowed.has(k)).map(func(k: Variant) -> String:
-		var word := str(label_of.call(k)).to_lower()
-		if field == "race":
-			word = ("an " if word.substr(0, 1) in ["a", "e", "i", "o", "u"] else "a ") + word
-		return word)
-	var who := str(CharacterOptions.ROLES.get(selection.get("role", ""), {}).get("label", "hero"))
-	if field == "align":
-		# Alignment depends on the race too ("an elven Ranger").
-		who = "%s %s" % [str(CharacterOptions.RACES.get(selection.get("race", ""), {}).get("label", "")).to_lower(), who]
-	var article := "An" if who.substr(0, 1).to_lower() in ["a", "e", "i", "o", "u"] else "A"
-	var caption_label: Label = _reasons[field]
-	caption_label.visible = not blocked.is_empty() and field != "role"
-	caption_label.text = "%s %s can't be %s." % [article, who.strip_edges(), " or ".join(blocked)] if not blocked.is_empty() else ""
+func _selected(button: Button, selected: bool) -> void:
+	button.set_pressed_no_signal(selected)
+	button.add_theme_color_override("font_pressed_color", UiTheme.GOLD)
+	button.add_theme_color_override("font_hover_pressed_color", UiTheme.GOLD.lightened(0.28))
 
 
-var _reasons := {}
+static func _role_label(hero: Dictionary) -> String:
+	if hero.gender == "Fem" and hero.role in ["Cav", "Pri"]:
+		return "Cavewoman" if hero.role == "Cav" else "Priestess"
+	return CharacterOptions.ROLES[hero.role].label
+
+
+static func _save_names(catalog: SaveCatalog) -> Dictionary:
+	var names := {}
+	for save in catalog.saves():
+		names[str(save.name)] = true
+	return names
+
+
+## Never offer an occupied name. If the entire list is taken, a numbered
+## alternative still produces a valid NetHack name.
+static func available_name(reserved: Dictionary, gender: String, previous := "") -> String:
+	var names := CharacterOptions.NAMES_FEM if gender == "Fem" else CharacterOptions.NAMES_MAL
+	var start := randi() % names.size()
+	for offset in names.size():
+		var candidate: String = names[(start + offset) % names.size()]
+		if not reserved.has(candidate) and candidate != previous:
+			return candidate
+	var base: String = names[start]
+	var suffix := 2
+	while reserved.has(base + str(suffix)) or previous == base + str(suffix):
+		suffix += 1
+	return base + str(suffix)
+
+
+func _random_name() -> void:
+	_typed_name = false
+	selection.name = available_name(_reserved, selection.gender, selection.name)
+	name_field.text = selection.name
+	_check_name()
 
 
 func _check_name() -> bool:
-	var name := str(selection.name).strip_edges()
-	var begin: Button = root.find_child("Begin", true, false)
-	var ok := RegEx.create_from_string(SaveCatalog.NEW_NAME_PATTERN).search(name) != null
+	var hero_name := str(selection.name).strip_edges()
 	warning.text = ""
-	if not ok:
-		warning.text = "Names use letters, digits and _ (up to 24)."
-	else:
-		for save in app.session.catalog().saves():
-			if str(save.name) == name:
-				warning.text = "A saved game already uses that name. Continue it from the title screen, or choose another name."
-				ok = false
-	if begin:
-		begin.disabled = not ok
-	return ok
+	if RegEx.create_from_string(SaveCatalog.NEW_NAME_PATTERN).search(hero_name) == null:
+		warning.text = "Use 1–24 letters, digits or underscores."
+	elif _reserved.has(hero_name):
+		warning.text = "That hero has a save. Pick another name or go back to continue."
+	warning.visible = warning.text != ""
+	_form_note.visible = not warning.visible
+	begin.disabled = warning.visible
+	return not begin.disabled
 
 
 func _randomize() -> void:
-	var role: String = CharacterOptions.ROLE_ORDER[randi() % CharacterOptions.ROLE_ORDER.size()]
-	var races := CharacterOptions.races_for(role)
-	var genders := CharacterOptions.genders_for(role)
-	selection = CharacterOptions.normalize({"role": role, "race": races[randi() % races.size()], "gender": genders[randi() % genders.size()]})
-	var aligns := CharacterOptions.aligns_for(selection.role, selection.race)
-	selection.align = aligns[randi() % aligns.size()]
-	selection.name = CharacterOptions.random_name(selection.gender)
-	name_field.text = selection.name
+	var role: String = CharacterOptions.ROLE_ORDER.pick_random()
+	selection = CharacterOptions.normalize({"role": role, "race": CharacterOptions.races_for(role).pick_random(),
+		"gender": CharacterOptions.genders_for(role).pick_random(), "name": selection.name})
+	selection.align = CharacterOptions.aligns_for(selection.role, selection.race).pick_random()
+	if not _typed_name:
+		_random_name()
 	_refresh()
 
 
 func _begin() -> void:
+	_reserved = _save_names(app.session.catalog())
 	if not _check_name():
 		return
+	selection.name = str(selection.name).strip_edges()
 	app.start_game(CharacterOptions.spec(selection), seed_field.text.strip_edges())
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed:
+	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_B:
+		app.show_title()
+	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_ENTER, KEY_KP_ENTER:
 				_begin()
 			KEY_ESCAPE:
 				app.show_title()
-			KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN:
-				if name_field.has_focus() or seed_field.has_focus():
-					return
-				var order := CharacterOptions.ROLE_ORDER
-				var index := order.find(selection.role)
-				var step: int = {KEY_LEFT: -1, KEY_RIGHT: 1, KEY_UP: -3, KEY_DOWN: 3}[event.keycode]
-				_pick("role", order[clampi(index + step, 0, order.size() - 1)])
 			_:
 				return
-		get_viewport().set_input_as_handled()
+	else:
+		return
+	get_viewport().set_input_as_handled()

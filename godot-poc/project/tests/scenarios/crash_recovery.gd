@@ -64,6 +64,8 @@ func run() -> void:
 		await click_control(space_switch)
 		expect(app.settings.rest_on_space, "clicking it switches Space waits a turn on")
 	# Extra NetHack options (this front end reads no ~/.nethackrc): no pet.
+	await click_control((settings_card as SettingsScreen).tabs.Advanced)
+	await get_tree().create_timer(0.32).timeout
 	var extra_field: LineEdit = null
 	for node in settings_card.find_children("*", "LineEdit", true, false):
 		extra_field = node
@@ -212,7 +214,7 @@ func run() -> void:
 func _title_buttons() -> Array:
 	if not is_instance_valid(app.title) or not app.title is TitleScreen:
 		return []
-	return app.title.menu.get_children().filter(func(c: Node) -> bool: return c is Button and not c.is_queued_for_deletion())
+	return app.title.menu.find_children("*", "Button", true, false).filter(func(c: Node) -> bool: return c is Button and not c.is_queued_for_deletion())
 
 
 func _title_texts() -> Array:

@@ -320,11 +320,13 @@ func send_ground_transfer(direction: String, item_id: int, cell: Vector2i) -> St
 
 
 ## more_ids: further stacks the same way, moved by the same command in the
-## same turn.
-func send_container_transfer(direction: String, container_id: int, item_id: int, session_id: String, more_ids: Array = []) -> String:
+## same turn. Optional counts are ordered like [item_id, ...more_ids].
+func send_container_transfer(direction: String, container_id: int, item_id: int, session_id: String, more_ids: Array = [], counts: Array = []) -> String:
 	_command_serial += 1
 	var payload := {"direction": direction, "transferId": "gd-xfer-%d" % _command_serial,
 		"sessionId": session_id, "containerId": container_id, "itemId": item_id}
 	if not more_ids.is_empty():
 		payload["moreItemIds"] = more_ids
+	if not counts.is_empty():
+		payload["itemCounts"] = counts
 	return send_typed("container-transfer", "container.transfer", payload)

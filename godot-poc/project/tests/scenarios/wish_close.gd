@@ -26,7 +26,10 @@ func run() -> void:
 	await type_text(char(int(wand.get("selector", 0))))
 	await wait_for_event(func(e: Dictionary) -> bool: return e.get("name") == "shim_getlin" and str(e.get("query", e.get("prompt", ""))).to_lower().contains("wish"), "the wish prompt")
 	await get_tree().create_timer(0.3).timeout
-	expect(game.dialogs.active is LineDialog, "the wish is asked in a text dialog")
+	var wish := game.dialogs.active as LineDialog
+	if not expect(wish != null and wish.field.has_focus(), "the wish is ready to type"):
+		return
+	await type_text("bless")
 
 	var quit_calls := [0]
 	app.quit_handler = func() -> void: quit_calls[0] += 1
@@ -38,12 +41,25 @@ func run() -> void:
 	await screenshot("close-during-wish")
 	if confirm == null:
 		return
+	get_tree().root.propagate_notification(NOTIFICATION_WM_CLOSE_REQUEST)
+	await get_tree().process_frame
+	expect(get_tree().get_nodes_in_group("blocking_modal").size() == 1, "repeated window close requests share one question")
+	var cancel: Button = confirm.get_meta("safe_focus")
+	expect(cancel.has_focus(), "Cancel is the safe choice")
+	await press(KEY_TAB)
+	expect(confirm.footer.get_child(1).has_focus(), "Tab reaches Save and quit")
+	await press(KEY_TAB)
+	await press(KEY_UP)
+	expect(cancel.has_focus(), "neither Tab nor the arrows can select the underlying question")
 	# Cancel: the wish stays open, nothing is saved.
 	await press(KEY_ESCAPE)
+	await type_text("ed")
 	await get_tree().create_timer(0.3).timeout
 	expect(game.dialogs.blocking_modal() == null, "Esc dismissed the question")
 	expect(session.is_running() and str(game.state.request.get("kind", "")) == "line", "the wish is still waiting")
 	expect(ended_results.is_empty() and quit_calls[0] == 0, "nothing was saved or quit")
+	expect(wish.field.has_focus() and wish.field.text == "blessed", "typing continues where it left off")
+	await screenshot("wish-resumed")
 
 	# Close again and confirm: the run is saved and the app quits.
 	get_tree().root.propagate_notification(NOTIFICATION_WM_CLOSE_REQUEST)

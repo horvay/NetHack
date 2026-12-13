@@ -30,7 +30,7 @@ func setup(window: Dictionary) -> void:
 	_scroll = scroll
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS if lines.size() - start > 26 else ScrollContainer.SCROLL_MODE_AUTO
-	scroll.custom_minimum_size = Vector2(card_width - 40.0, clampi((lines.size() - start) * 28 + 16, 60, 800))
+	fit_height(scroll, clampi((lines.size() - start) * 24 + 16, 60, 760), 252 if title != "" else 192)
 	body.add_child(scroll)
 	if lines.size() - start > 26:
 		_search = LineEdit.new()
@@ -45,7 +45,8 @@ func setup(window: Dictionary) -> void:
 	_text = text
 	text.bbcode_enabled = true
 	text.fit_content = true
-	text.custom_minimum_size = Vector2(card_width - 60.0, 0)
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.add_theme_constant_override("line_separation", 2)
 	text.add_theme_font_override("normal_font", UiTheme.mono_font() if mono else UiTheme.body_font())
 	text.add_theme_font_size_override("normal_font_size", 17 if mono else 19)
 	text.add_theme_color_override("default_color", UiTheme.INK)
@@ -79,22 +80,7 @@ func _render(current: int) -> String:
 	var needle := _search.text.strip_edges().to_lower() if _search else ""
 	var out := PackedStringArray()
 	for i in _lines.size():
-		var line: String = _lines[i]
-		if needle == "" or not line.to_lower().contains(needle):
-			out.append(line.replace("[", "[lb]"))
-			continue
-		var built := ""
-		var at := 0
-		var lower := line.to_lower()
-		var colour := "#f2c14e" if i == current else "#8a6d2a"
-		while true:
-			var found := lower.find(needle, at)
-			if found < 0:
-				break
-			built += line.substr(at, found - at).replace("[", "[lb]")
-			built += "[bgcolor=%s][color=#14110c]%s[/color][/bgcolor]" % [colour, line.substr(found, needle.length()).replace("[", "[lb]")]
-			at = found + needle.length()
-		out.append(built + line.substr(at).replace("[", "[lb]"))
+		out.append(UiTheme.highlight_matches(_lines[i], needle, "#f2c14e" if i == current else "#ae9358"))
 	return "\n".join(out)
 
 

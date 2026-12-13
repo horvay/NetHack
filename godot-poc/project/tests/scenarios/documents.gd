@@ -53,6 +53,12 @@ func run() -> void:
 	await press(KEY_RIGHT)
 	await get_tree().create_timer(0.3).timeout
 	await screenshot("discoveries-next-tab")
+	await click_control(codex.search)
+	await type_text("runed dagger")
+	await get_tree().create_timer(0.25).timeout
+	var matches := codex._grid.get_children().filter(func(panel: Control) -> bool: return panel.is_visible_in_tree())
+	expect(matches == [dagger], "Search by appearance finds the known elven dagger")
+	await screenshot("discoveries-appearance")
 	await press(KEY_ESCAPE)
 	await wait_for_command_prompt()
 

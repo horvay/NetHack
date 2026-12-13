@@ -45,7 +45,7 @@ func run() -> void:
 	for name in tags:
 		expect(not str(name).contains("long sword") and not str(name).contains("food ration"), "carried things have no place band (%s)" % name)
 	# "On you", head to toe.
-	var rows: Array = inventory._tabs.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.has_meta("place")).map(func(b: Button) -> String: return str(b.get_meta("place")))
+	var rows: Array = inventory.gear.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.has_meta("place")).map(func(b: Button) -> String: return str(b.get_meta("place")))
 	note("on you: %s" % [rows])
 	expect(rows.size() == 11 and rows[0] == "Helmet" and rows[-1] == "Boots", "On you lists all 11, helmet first and boots last")
 	# Blessed / cursed and the enchantment read at a glance.

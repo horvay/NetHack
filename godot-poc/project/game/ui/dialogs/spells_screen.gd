@@ -50,7 +50,8 @@ func _build() -> void:
 	grid.add_theme_constant_override("v_separation", 10)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(0, mini(560, 96 * int(ceil(rows.size() / 2.0)) + 10))
+	scroll.follow_focus = true
+	fit_height(scroll, mini(560, 96 * ceili(rows.size() / 2.0) + 10))
 	scroll.add_child(grid)
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(scroll)
@@ -72,7 +73,7 @@ func _spell_card(row: Dictionary) -> Control:
 	var button := Button.new()
 	button.name = "Spell_%s" % name.replace(" ", "_")
 	button.set_meta("spell", row)
-	button.custom_minimum_size = Vector2(530, 86)
+	button.custom_minimum_size = Vector2(450, 86)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.focus_mode = Control.FOCUS_ALL
 	button.add_theme_stylebox_override("normal", UiTheme.button_style(Color(1, 1, 1, 0.04), Color(1, 1, 1, 0.1), 10))
@@ -111,6 +112,7 @@ func _spell_card(row: Dictionary) -> Control:
 	var school := str(row.get("school", ""))
 	facts.text = "%sLevel %d   ·   %d Pw%s   ·   %s" % [(school.capitalize() + "   ·   ") if school != "" else "", int(row.get("level", 0)), pw,
 		"  (not enough)" if short_of_pw else "", "memory " + str(row.get("status", ""))]
+	facts.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	facts.add_theme_font_size_override("font_size", 14)
 	facts.add_theme_color_override("font_color", UiTheme.BAD if short_of_pw else UiTheme.INK_DIM)
 	words.add_child(facts)
