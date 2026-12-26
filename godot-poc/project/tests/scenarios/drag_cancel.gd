@@ -10,7 +10,7 @@ func run() -> void:
 	var start := game.state.map.hero
 	var turn := game.state.status.turn()
 	var since := events.size()
-	var id := game.quick_items.ids[0]
+	var id: int = game.quick_items.ids[0]
 	await type_text("i")
 	await _settle()
 	var pack := game.dialogs.active as InventoryScreen
@@ -37,6 +37,7 @@ func run() -> void:
 		await drag_to(from, to)
 		await _settle()
 		expect(get_viewport().gui_is_dragging() and game.world.compass.visible and not game.hud.level_banner.visible, "aim preview before " + cancel)
+		expect(not game.hud.action_bar._context_box.visible and "cancel" in game.hud.action_bar._tip.text, "aim replaces nearby actions with cancellation")
 		if cancel == "keyboard":
 			await screenshot("aim-preview")
 			await press(KEY_LEFT)
@@ -52,6 +53,7 @@ func run() -> void:
 					Input.parse_input_event(event)
 					await get_tree().process_frame
 		await release_drag(to)
+		expect(game.hud.action_bar._context_box.visible and game.hud.action_bar.here.visible, "releasing restores nearby actions")
 		await _settle()
 		expect(not get_viewport().gui_is_dragging() and not game.dialogs.owns_input() and not game.world.compass.visible, "clean cancellation with " + cancel)
 		expect(game.state.status.turn() == turn and game.state.map.hero == start and game.quick_items.ids[0] == id and commands_run(0, since).is_empty(), "no action after " + cancel)

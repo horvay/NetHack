@@ -1,0 +1,16 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "object/potion-stack",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": { "safeAreaAroundHero": 5, "lit": true, "suppressAdjacentMonsters": true, "pet": "none" },
+  "ground": [],
+  "monsters": [],
+  "inventory": [
+    { "typeId": "LONG_SWORD", "identityKnown": true, "equipped": "wielded" },
+    { "typeId": "SMALL_SHIELD", "identityKnown": true, "equipped": "worn" },
+    { "typeId": "POT_HEALING", "quantity": 2, "identityKnown": false, "beatitude": "cursed", "beatitudeKnown": true },
+    { "typeId": "POT_SPEED", "quantity": 1, "identityKnown": false, "beatitude": "uncursed" }
+  ],
+  "expectedPublicFacts": { "inventoryRows": ["potions", "potion"] }
+}

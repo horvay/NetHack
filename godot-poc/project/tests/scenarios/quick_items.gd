@@ -11,6 +11,17 @@ func run() -> void:
 	var turn := game.state.status.turn()
 	var bar := game.hud.action_bar.quick
 	var lamp := _lamp()
+	var cold := ItemText.icon(lamp, game.state)
+	expect(cold != null and cold.resource_path.ends_with("/lamp.png"), "a cold oil lamp has an empty chimney")
+	# Unknown lamps with different glyphs must still look identical, in
+	# both public states. Nicknames cannot expose a hidden type.
+	for light in [false, true]:
+		var unknown := {"char": "(", "semanticKind": "object", "semanticKnown": false, "semanticAppearance": "lamp",
+			"displayName": "a lamp called favorite" + (" (lit)" if light else "")}
+		for name in ["oil lamp", "magic lamp"]:
+			unknown.semanticName = name
+			var asset := TileResolver.shared().asset_for_cell(unknown)
+			expect(asset == ("lamp-lit" if light else "lamp"), "unidentified lamp only shows the public flame state")
 	var id := int(lamp.get("objectId", 0))
 	var index := game.quick_items.ids.find(id)
 	if not expect(game.state.number_pad and id > 0 and index >= 0, "an oil lamp shortcut with number pad enabled"):
@@ -55,6 +66,8 @@ func run() -> void:
 	await _settle()
 	expect(ItemText.display_name(_lamp()).contains("(lit)"), "F7 lit the lamp")
 	expect(QuickItems.verb(ItemActions.primary(_lamp(), game.state)) == "Snuff", "the HUD action changes with the lamp")
+	var burning := ItemText.icon(_lamp(), game.state)
+	expect(burning != cold and burning.resource_path.ends_with("/lamp-lit.png"), "lighting the lamp adds the flame")
 	await screenshot("lamp-on")
 	await type_text("o")
 	await _settle()
@@ -80,6 +93,7 @@ func run() -> void:
 	await wait_for_command_prompt(4.0)
 	await _settle()
 	expect(not ItemText.display_name(_lamp()).contains("(lit)") and game.state.status.turn() == turn + 2, "one click snuffs the lamp and the prompt cost no extra turns")
+	expect(ItemText.icon(_lamp(), game.state) == cold, "snuffing the lamp restores the empty chimney")
 	await screenshot("lamp-off")
 
 

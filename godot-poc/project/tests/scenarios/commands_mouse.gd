@@ -12,6 +12,9 @@ func run() -> void:
 	expect(pile.visible and pile._title.text == "At your feet  ·  3 stacks", "a short heading fits above the pile")
 	expect(game.state.messages.entries.any(func(e: Dictionary) -> bool: return "staircase up out of the dungeon" in e.text), "the complete terrain description remains in history")
 	await screenshot("pile-on-stairs")
+	await click_control(pile.dismiss)
+	await _settle()
+	expect(not pile.visible and game.state.status.turn() == start and not game.dialogs.owns_input(), "dismiss the floor list without opening a menu or passing a turn")
 	var palette := await _commands()
 	expect(not pile.visible, "a panel hides the pile")
 	if palette == null:

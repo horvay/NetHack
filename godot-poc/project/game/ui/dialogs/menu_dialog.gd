@@ -17,11 +17,15 @@ var rows: Array[ItemRow] = []
 var picks: Dictionary = {}
 var search: LineEdit
 var transfer := false
+var _pickup := false
+var _cancel_button: Button
+var _pay_hint: Label
 ## A shopkeeper's "Pay for which items?" bill: rows carry prices.
 var paying := false
 var _pending_count := ""
 var _list: VBoxContainer
 var _summary: Label
+var _confirm_button: Button
 
 const TRANSFER_HEADINGS := {
 	"ground.pickup": ["Pick up", "From the floor into your pack"],
@@ -51,7 +55,7 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 		PICK_ONE:
 			hint = "Click a choice or press its letter."
 		PICK_ANY:
-			hint = "Select any number, then confirm. Type a number before a letter to take only that many."
+			hint = "Select any number, then confirm."
 	var purpose := str(request.get("purpose", ""))
 	var lower_prompt := prompt.to_lower()
 	# NetHack's options menu: picking toggles each option (or asks for its
@@ -60,17 +64,19 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 	if lower_prompt.begins_with("loot which"):
 		hint = "Pick the containers to open, then confirm."
 	if options_menu:
-		hint = "Pick the options to change, then confirm: each one picked is toggled, or asks for its new value."
+		hint = "Select options to change, then confirm."
 	var transfer_key := purpose if TRANSFER_HEADINGS.has(purpose) else ("drop" if lower_prompt.contains("drop") and not lower_prompt.contains("type") and how == PICK_ANY else "")
 	transfer = transfer_key != "" and how == PICK_ANY
+	_pickup = transfer and transfer_key == "ground.pickup"
 	paying = how == PICK_ANY and lower_prompt.begins_with("pay for which")
 	if paying:
 		card_width = 760.0
-		set_title("Pay the shopkeeper", "Choose what to buy. Anything you don't pay for stays on your bill.")
+		set_title("Pay the shopkeeper")
+		subtitle_label.visible = true
 	elif transfer:
 		var heading: Array = TRANSFER_HEADINGS[transfer_key]
 		card_width = 820.0
-		set_title(heading[0], heading[1] + "   ·   select items, adjust stack sizes, then confirm")
+		set_title(heading[0], heading[1])
 	else:
 		set_title(prompt, hint)
 	if items.size() > 12 and how != PICK_NONE:
@@ -101,24 +107,34 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 		PICK_ONE:
 			add_footer_button("Cancel  Esc", _cancel)
 		PICK_ANY:
-			_summary = Label.new()
-			_summary.theme_type_variation = "CaptionLabel"
-			_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			footer.add_child(_summary)
-			var toggle_hint := Label.new()
-			toggle_hint.text = "Arrows + Space pick  ·  " if not GamepadRouter.active else ""
-			toggle_hint.theme_type_variation = "CaptionLabel"
-			footer.add_child(toggle_hint)
-			footer.move_child(toggle_hint, _summary.get_index())
+			if paying:
+				_summary = subtitle_label
+				_pay_hint = UiTheme.caption("")
+				_pay_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				footer.add_child(_pay_hint)
+			else:
+				_summary = Label.new()
+				_summary.theme_type_variation = "CaptionLabel"
+				_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				footer.add_child(_summary)
+				if not _pickup and not GamepadRouter.active:
+					var toggle_hint := UiTheme.caption("Arrows + Space pick  ·  ")
+					footer.add_child(toggle_hint)
+					footer.move_child(toggle_hint, _summary.get_index())
 			# Not in "what type of items?" menus: there, selecting everything
 			# includes "Auto-select every relevant item" and acts at once.
 			# Nor in the options menu: it would flip every option at once.
 			if not _is_type_menu(lower_prompt) and not options_menu:
 				add_footer_button("Select all", _select_all.bind(true))
 			add_footer_button("Clear", _clear)
-			add_footer_button("Cancel  Esc", _cancel)
+			_cancel_button = add_footer_button("Cancel  Esc", _cancel)
 			var confirm_text := "Pay  Enter" if paying else (("%s  Enter" % TRANSFER_HEADINGS[transfer_key][0]) if transfer else "Confirm  Enter")
-			add_footer_button(confirm_text, _confirm, true)
+			_confirm_button = add_footer_button(confirm_text, _confirm, true)
+	if _pickup or paying:
+		var pad := screen.get_node_or_null("GamepadRouter") as GamepadRouter
+		if pad:
+			pad.pad_mode_changed.connect(_transfer_labels)
+		_transfer_labels(GamepadRouter.active)
 	# Preselected entries (MENU_ITEMFLAGS_SELECTED).
 	for row in rows:
 		if int(row.item.get("itemflags", 0)) & 0x1:
@@ -149,7 +165,16 @@ func _add_entry(entry: Dictionary) -> void:
 	if transfer:
 		var stack := RegEx.create_from_string("^(\\d+) ").search(str(entry.get("text", "")))
 		if stack:
+			row.always_show_quantity = _pickup
 			row.set_stack(int(stack.get_string(1)))
+	if _pickup:
+		row.gui_input.connect(_pickup_input.bind(row))
+		row.quantity_spin.value_changed.connect(func(_amount: int) -> void:
+			if not row.selected:
+				_toggle(row, true)
+			row.set_count(0)
+			picks[char(int(row.item.selector))] = row.chosen_quantity()
+			_update_summary())
 	if how == PICK_ANY:
 		row.set_checkable(true)
 	if how == PICK_NONE:
@@ -157,6 +182,37 @@ func _add_entry(entry: Dictionary) -> void:
 	row.pressed.connect(_on_row_pressed.bind(row))
 	_list.add_child(row)
 	rows.append(row)
+
+
+## NetHack can reveal more objects after issuing the pickup command.
+## Match the ordinary floor controls while answering its actual menu.
+func _transfer_labels(pad: bool) -> void:
+	_cancel_button.text = "Cancel  B" if pad else "Cancel  Esc"
+	if paying:
+		_pay_hint.text = ("A  Select" if pad else "Arrows + Space  Select") if Motion.key_hints() else ""
+		_update_summary()
+		return
+	subtitle_label.text = "A  Select   ·   X  Pick up" if pad else "Click to select   ·   Double-click to take one stack"
+	if pad and rows.any(func(row: ItemRow) -> bool: return row.stack_size > 1):
+		subtitle_label.text += "   ·   LB −   RB +   Amount"
+	_confirm_button.text = "Pick up" if pad else "Pick up  Enter"
+
+
+func _pickup_input(event: InputEvent, row: ItemRow) -> void:
+	if _closing or not is_same(request, screen.state.request):
+		return
+	if event is InputEventMouseMotion and _arrowed:
+		_transfer_labels(false)
+	if event is InputEventJoypadButton and event.pressed:
+		if event.button_index == JOY_BUTTON_X:
+			row.accept_event()
+			_confirm(null if row.selected else row)
+		elif row.quantity_spin.visible and event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+			row.quantity_spin.value += -1 if event.button_index == JOY_BUTTON_LEFT_SHOULDER else 1
+			row.accept_event()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and event.double_click:
+		row.accept_event()
+		_confirm(row)
 
 
 func _on_row_pressed(row: ItemRow) -> void:
@@ -173,8 +229,11 @@ func _toggle(row: ItemRow, on: bool) -> void:
 	row.selected = on
 	if on:
 		var count := int(_pending_count) if _pending_count != "" else -1
+		if _pickup and row.stack_size > 1 and count > 0:
+			row.quantity_spin.value = count
+			count = row.chosen_quantity()
 		picks[selector] = count
-		row.set_count(count if count > 0 else 0)
+		row.set_count(count if count > 0 and not (_pickup and row.quantity_spin.visible) else 0)
 	else:
 		picks.erase(selector)
 		row.set_count(0)
@@ -194,9 +253,23 @@ func _update_summary() -> void:
 			if picks.has(char(int(row.item.get("selector", 0)))):
 				chosen += cost
 		var gold := screen.state.status.number(StatusModel.Field.GOLD)
-		_summary.text = "Paying %d of %d zm  ·  you have %d zm" % [chosen, bill, gold]
+		_summary.text = "Paying %d of %d gold  ·  You have %d gold" % [chosen, bill, gold]
+		_confirm_button.disabled = picks.is_empty()
+		_confirm_button.text = "Pay %d gold" % chosen if chosen > 0 else "Pay"
+		if Motion.key_hints() and not GamepadRouter.active:
+			_confirm_button.text += "  Enter"
+		_confirm_button.tooltip_text = "Select items to pay for" if picks.is_empty() else "Unselected items stay on your bill"
 		_summary.add_theme_color_override("font_color", UiTheme.BAD if chosen > gold else UiTheme.INK_DIM)
 		return
+	if _pickup:
+		_confirm_button.disabled = picks.is_empty()
+		if not picks.is_empty():
+			var total := 0
+			for row in rows:
+				if row.selected:
+					total += row.quantity_spin.value if row.stack_size > 1 else 1
+			_summary.text = "1 item" if total == 1 else "%d items" % total
+			return
 	_summary.text = "%d selected" % picks.size() if not picks.is_empty() else "Nothing selected"
 
 
@@ -217,12 +290,12 @@ func _clear() -> void:
 		_toggle(row, false)
 
 
-func _confirm() -> void:
+func _confirm(only: ItemRow = null) -> void:
 	var keys := ""
 	for row in rows:
 		var selector := char(int(row.item.get("selector", 0)))
-		if picks.has(selector):
-			var count: int = picks[selector]
+		if row == only or (only == null and picks.has(selector)):
+			var count: int = picks.get(selector, -1)
 			var chosen := row.chosen_quantity()
 			if chosen > 0:
 				count = chosen
@@ -257,6 +330,8 @@ func handle_key(event: InputEventKey) -> bool:
 			return true
 		return false
 	if InputRouter.is_navigation(event):
+		if _pickup:
+			subtitle_label.text = "Arrows  Browse   ·   Space  Select"
 		_arrowed = true
 		return false  # the arrows move the highlight between rows
 	# Enter on a highlighted row picks it (PICK_ONE). In a multi-pick menu

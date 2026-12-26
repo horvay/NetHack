@@ -17,7 +17,22 @@ static var instance: App
 
 var _quit_after_save := false
 ## How the app exits; tests replace it to observe quitting.
-var quit_handler := func() -> void: get_tree().quit()
+var quit_handler := _finish_quit
+var _quitting := false
+
+
+func _finish_quit() -> void:
+	if _quitting:
+		return
+	_quitting = true
+	var tree := get_tree()
+	tree.paused = true
+	# Release playback on the audio thread before shutting down the
+	# driver. A frame alone can be shorter than one mix, especially
+	# when leaving from the title while a track is still playing.
+	for player in find_children("*", "AudioStreamPlayer", true, false):
+		player.stop()
+	tree.create_timer(0.2, true, false, true).timeout.connect(tree.quit)
 
 
 func _ready() -> void:
@@ -75,10 +90,9 @@ func _clear_menus() -> void:
 
 ## Resumes a saved hero (spec is just the name; NetHack finds the save).
 func continue_game(save: Dictionary) -> GameScreen:
-	var screen := start_game(str(save.name))
+	var screen := start_game(str(save.name), "", "", true)
 	if screen == null:
 		return null
-	screen.state.restored = true
 	var character: Dictionary = save.get("character", {})
 	if not character.is_empty():
 		screen.state.character = character.duplicate()
@@ -93,18 +107,21 @@ static func normalize_seed(seed: String) -> String:
 	# Electron); any other text becomes a stable number.
 	if RegEx.create_from_string("^0[xX][0-9a-fA-F]{1,16}$").search(text):
 		return text
-	if RegEx.create_from_string("^[0-9]{1,19}$").search(text):
+	if RegEx.create_from_string("^[0-9]{1,20}$").search(text):
 		# NetHack reads a leading 0 as octal ("089" would be invalid and
 		# silently random): send plain decimal.
 		var trimmed := text.lstrip("0")
-		return trimmed if trimmed != "" else "0"
+		# The bridge reports unsigned 64-bit numbers in decimal, even
+		# when the original was entered in hex. Keep them as strings.
+		if trimmed.length() < 20 or trimmed <= "18446744073709551615":
+			return trimmed if trimmed != "" else "0"
 	if text == "":
 		return text
 	return str(absi(hash(text)))
 
 
 ## Starts a new game (or continues a saved one when spec is just a name).
-func start_game(spec: String, seed := "", options := "") -> GameScreen:
+func start_game(spec: String, seed := "", options := "", restoring := false) -> GameScreen:
 	if is_instance_valid(title):
 		title.queue_free()
 		title = null
@@ -118,7 +135,16 @@ func start_game(spec: String, seed := "", options := "") -> GameScreen:
 		if _quit_after_save:
 			game.save_from_anywhere())
 	add_child(game)
-	var error := game.begin(spec, normalize_seed(seed), options if options != "" else settings.nethack_options())
+	game.state.restored = restoring
+	var chosen := normalize_seed(seed)
+	if chosen.is_empty() and not restoring:
+		# An unseeded native start draws new seeds for rendering and
+		# level generation. The last one cannot reproduce the room.
+		# Give new adventures one fresh, copyable value at the outset.
+		var random_bytes := Crypto.new().generate_random_bytes(8)
+		if random_bytes.size() == 8:
+			chosen = "0x" + random_bytes.hex_encode()
+	var error := game.begin(spec, chosen, options if options != "" else settings.nethack_options())
 	if error != OK:
 		# Back to the title with the reason, never a dead game screen.
 		push_warning("could not start NetHack: %s" % error_string(error))

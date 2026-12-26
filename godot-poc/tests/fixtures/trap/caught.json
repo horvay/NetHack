@@ -1,0 +1,27 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "trap/caught",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 5,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "terrain": [
+      { "at": "east", "type": "trap-bear" },
+      { "at": "west", "type": "trap-web" },
+      { "at": "south", "type": "trap-pit" }
+    ],
+    "map": {
+      "topLeft": { "dx": -4, "dy": -2 },
+      "rows": ["---------", "|.......|", "|.<.....|", "|.......|", "|......>|", "---------"]
+    }
+  },
+  "ground": [
+    { "at": "east", "object": { "typeId": "FOOD_RATION" } }
+  ],
+  "monsters": [],
+  "inventory": [],
+  "expectedPublicFacts": { "mapAffordances": ["web", "bear trap", "pit"] }
+}

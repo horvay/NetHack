@@ -22,6 +22,7 @@ func run() -> void:
 	expect(game.state.map.cell(game.state.map.hero).get("heroInvisible", false), "the bridge reports the hero invisible")
 	expect(hero.invisible and hero.sprite.modulate.a < 0.6, "the map shows the hero ghostly (%.2f)" % hero.sprite.modulate.a)
 	expect(game.hud.portrait_invisible and game.hud.portrait.modulate.a < 0.6, "the HUD portrait fades (%.2f)" % game.hud.portrait.modulate.a)
+	expect(hero.sprite.material.get_shader_parameter("spectral") == true, "the ghost outline distinguishes the hero from the staircase")
 	await screenshot("invisible")
 
 	# An uncursed potion lasts 6d100+100 turns.

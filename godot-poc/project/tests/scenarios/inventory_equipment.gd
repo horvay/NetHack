@@ -10,6 +10,11 @@ func run() -> void:
 	await press(KEY_ESCAPE)  # dismiss the opening lore
 	await type_text("i")
 	expect(game.dialogs.active is InventoryScreen, "i opens the inventory screen")
+	var pack := game.dialogs.active as InventoryScreen
+	var cursor := get_viewport().gui_get_focus_owner() as InventorySlot
+	expect(cursor and cursor.is_selected, "Enter refers to the highlighted item")
+	var food := pack._slots.filter(func(slot: InventorySlot) -> bool: return char(int(slot.item.selector)) == "d")
+	expect(food.size() == 1 and not food[0].selector_available, "the Drop key is never offered to select a ration")
 	await screenshot("inventory")
 	var dagger := _item_named("dagger")
 	expect(not dagger.is_empty(), "Valkyrie carries a dagger")
@@ -84,15 +89,18 @@ func run() -> void:
 	await screenshot("spear-selected")
 	mark()
 	await type_text("/")
-	expect(not game.dialogs.active is InventoryScreen, "/ ran Look it up (the inventory closed)")
 	var shown := await wait_for_event(func(e: Dictionary) -> bool: return e.get("name") == "shim_putstr" and str(e.get("text", "")).to_lower().contains("spear"), "the spear's description")
 	expect(not shown.is_empty(), "Look it up shows NetHack's entry for the spear")
 	await get_tree().create_timer(0.4).timeout
+	var reader := game.dialogs.active as TextWindowDialog
+	if not expect(reader != null and reader.title_label.text.to_lower().contains("spear"), "the lore names the selected item"):
+		return
 	await screenshot("lookup")
-	for i in 3:
-		if game.dialogs.owns_input():
-			await press(KEY_ESCAPE)
-			await get_tree().create_timer(0.2).timeout
+	await click_control(reader.footer.get_child(-1))
+	await get_tree().create_timer(0.24).timeout
+	expect(game.dialogs.active == panel and panel.visible and panel.selected.objectId == spear.objectId, "return to the same inventory item")
+	await screenshot("back-to-spear")
+	await press(KEY_ESCAPE)
 	await wait_for_command_prompt(5.0)
 
 	# "Call this kind of item" on a fully known dagger: NetHack asks nothing

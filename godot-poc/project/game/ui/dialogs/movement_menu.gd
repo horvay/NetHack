@@ -9,9 +9,9 @@ var buttons := {}
 var _panel := PanelContainer.new()
 
 const MODES := {
-	"walk": ["Walk", "movement-hint-icon", "Step nearby or travel to a distant square."],
-	"run": ["Run", "speed-boots", "Run in a direction until something stops you."],
-	"fight": ["Fight once", "long-sword", "Attack a nearby square, then return to Walk."],
+	"walk": ["Walk", "movement-hint-icon", "Step or travel to a square."],
+	"run": ["Run once", "speed-boots", "Run in a direction until stopped."],
+	"fight": ["Fight once", "long-sword", "Strike a neighboring square."],
 }
 
 
@@ -39,7 +39,7 @@ func setup(game_screen: GameScreen) -> void:
 		var spec: Array = MODES[id]
 		var button := _button(id, spec[0], spec[1])
 		column.add_child(button)
-		button.custom_minimum_size = Vector2(434, 63)
+		button.custom_minimum_size = Vector2(362, 63)
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.text += "\n" + spec[2]
 		button.add_theme_font_size_override("font_size", 17)
@@ -81,8 +81,11 @@ func _place() -> void:
 	if not is_inside_tree():
 		return
 	var at := screen.hud.action_bar.mode_button.get_global_rect()
-	_panel.position = Vector2(clampf(at.get_center().x - _panel.size.x / 2.0, 12, maxf(12, size.x - _panel.size.x - 12)),
-		maxf(12, at.position.y - _panel.size.y - 20))
+	var y := maxf(12, at.position.y - _panel.size.y - 20)
+	var hero := screen.hud.hero_card.get_global_rect()
+	var left := hero.end.x + 8 if y < hero.end.y else 12.0
+	var right := maxf(12, size.x - _panel.size.x - 12)
+	_panel.position = Vector2(clampf(at.get_center().x - _panel.size.x / 2.0, minf(left, right), right), y)
 
 
 func _choose(id: String) -> void:

@@ -180,6 +180,7 @@ func _card(entry: Dictionary, symbol: String) -> Control:
 	line.add_theme_constant_override("separation", 10)
 	panel.add_child(line)
 	var icon := TextureRect.new()
+	icon.name = "ItemArt"
 	icon.custom_minimum_size = Vector2(44, 44)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -189,7 +190,16 @@ func _card(entry: Dictionary, symbol: String) -> Control:
 	# A type only #called by the player: its appearance's art; else its own.
 	var cell := {"char": symbol if symbol != "" else " ", "semanticKind": "object", "semanticKnown": not called,
 		"semanticName": str(entry.name) if not called else "", "semanticAppearance": str(entry.appearance)}
+	# Discoveries says "spellbook of sleep" where the inventory reports
+	# "sleep". Try the shorter public name with its class still attached.
+	if called and cell.semanticAppearance == "":
+		cell.semanticAppearance = str(entry.name).get_slice(" called ", 0)
 	var id := resolver.asset_for_cell(cell)
+	if not called and id == TileResolver.CLASS_FALLBACK_ASSETS.get(symbol, "") and TileResolver.CLASS_NAMES.has(symbol):
+		var prefix := str(TileResolver.CLASS_NAMES[symbol]) + " of "
+		if str(entry.name).begins_with(prefix):
+			cell.semanticName = str(entry.name).trim_prefix(prefix)
+			id = resolver.asset_for_cell(cell)
 	if id != "":
 		icon.texture = resolver.texture(id)
 	line.add_child(icon)

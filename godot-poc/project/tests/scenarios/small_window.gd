@@ -1,6 +1,6 @@
 extends Scenario
 ## A 1280x720 window: the HUD, the action bar and the big panels must all
-## fit on screen (stretch mode canvas_items keeps the 1920x1080 layout and
+## fit on screen (stretch mode canvas_items keeps the 1600x900 layout and
 ## scales it down), and the game stays playable with the keyboard.
 
 
@@ -20,6 +20,12 @@ func run() -> void:
 	_fits(game.hud.hero_card, "the hero card")
 	_fits(game.hud.minimap, "the minimap")
 	await screenshot("playing")
+	var walls := game.state.wayfinding.current_room().grow(1)
+	for corner in [walls.position, Vector2i(walls.end.x - 1, walls.position.y)]:
+		var point := game.world.screen_of_cell(corner)
+		expect(not game.hud.hero_card.get_global_rect().has_point(point)
+				and not game.hud.minimap.get_global_rect().has_point(point),
+				"both top corners of the starting room clear the HUD (%s)" % point)
 	var start := game.state.map.hero
 	await press(KEY_LEFT)
 	await wait_for_command_prompt()

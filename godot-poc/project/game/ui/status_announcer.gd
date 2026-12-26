@@ -165,6 +165,10 @@ func _current(id: String, ended: bool) -> bool:
 	return true
 
 
+func has_notice() -> bool:
+	return not _queue.is_empty() or is_instance_valid(_notice) or is_instance_valid(_skill_card)
+
+
 func _process(_delta: float) -> void:
 	if not visible or (_queue.is_empty() and not is_instance_valid(_notice) and not is_instance_valid(_skill_card)):
 		return

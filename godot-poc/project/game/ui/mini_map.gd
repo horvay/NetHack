@@ -9,20 +9,30 @@ const VIEW := Vector2(330, 132)
 const SIZES := {"small": 0.7, "medium": 1.0, "large": 1.45}
 const MAX_CELL := 15.0
 const COLORS := {
-	Terrain.Kind.FLOOR: Color("565d5b"), Terrain.Kind.CORRIDOR: Color("514940"), Terrain.Kind.WALL: Color("94aaa7"),
-	Terrain.Kind.DOORWAY: Color("8a7a5e"), Terrain.Kind.DOOR_OPEN: Color("b07a3c"), Terrain.Kind.DOOR_CLOSED: Color("c4863c"),
+	Terrain.Kind.FLOOR: Color("455861"), Terrain.Kind.CORRIDOR: Color("657779"), Terrain.Kind.WALL: Color("93a6a4"),
+	Terrain.Kind.DOORWAY: Color("8a7a5e"), Terrain.Kind.DOOR_OPEN: Color("b07a3c"), Terrain.Kind.DOOR_CLOSED: Color("eba44c"),
 	Terrain.Kind.WATER: Color("2f6aa6"), Terrain.Kind.LAVA: Color("e0602a"), Terrain.Kind.ICE: Color("9fd8ef"),
-	Terrain.Kind.TREE: Color("3f7a3a"), Terrain.Kind.BARS: Color("8090a0"), Terrain.Kind.FEATURE: Color("565d5b"),
+	Terrain.Kind.TREE: Color("3f7a3a"), Terrain.Kind.BARS: Color("8090a0"), Terrain.Kind.FEATURE: Color("455861"),
 	Terrain.Kind.DRAWBRIDGE: Color("8a6a40"), Terrain.Kind.CLOUD: Color("8a8a8a"), Terrain.Kind.AIR: Color("90c0e0"),
+}
+
+const CONTACT_COLORS := {
+	"pet": Color("6bf09c"), "peaceful": Color("86caff"), "hostile": Color("ff6451"),
+	"unknown": Color("baadc6"), "item": Color("ffdd91")
 }
 
 var screen: GameScreen
 var _canvas: Control
+var _hero_dot := Node2D.new()
 var _title: Button
 var closer: Button
 var farther: Button
 var _image: Image
 var _texture: ImageTexture
+var _masonry := {}
+var _contacts := {}
+var _near_contact := false
+var _gates: Array[Vector2i] = []
 var _dirty := true
 var _pulse := 0.0
 ## Pixels per map cell, and where cell (0, 0) lands on the canvas.
@@ -30,6 +40,8 @@ var _scale := VIEW.x / MapModel.WIDTH
 ## The canvas size (Settings > Minimap).
 var view := VIEW
 var _origin := Vector2.ZERO
+var _preview: Array[Vector2i] = []
+var _preview_action := ""
 
 
 ## Resizes to Settings > Minimap.
@@ -114,11 +126,18 @@ func setup(game_screen: GameScreen) -> void:
 	_canvas.custom_minimum_size = view
 	_canvas.clip_contents = true
 	_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
-	_canvas.tooltip_text = "Click a distant explored square to travel"
 	_canvas.mouse_default_cursor_shape = Control.CURSOR_CROSS
 	_canvas.draw.connect(_draw_map)
 	_canvas.gui_input.connect(_on_input)
+	_canvas.mouse_exited.connect(_clear_preview)
+	screen.state.request_changed.connect(func(_request: Dictionary) -> void:
+		if screen.dialogs.is_travel_target() and not screen.state.map.blind:
+			preview_route(screen.state.cursor, "travel")
+		else:
+			_clear_preview())
 	column.add_child(_canvas)
+	_hero_dot.draw.connect(_draw_hero)
+	_canvas.add_child(_hero_dot)
 	_image = Image.create_empty(MapModel.WIDTH, MapModel.HEIGHT, false, Image.FORMAT_RGBA8)
 	_texture = ImageTexture.create_from_image(_image)
 	screen.state.map_changed.connect(func() -> void: _dirty = true)
@@ -130,26 +149,62 @@ func _process(delta: float) -> void:
 	if _dirty:
 		_dirty = false
 		_rebuild()
-	_canvas.queue_redraw()
+		_canvas.queue_redraw()
+	_hero_dot.queue_redraw()
 
 
 func _caption() -> void:
+	if _preview_action == "travel" and _preview.is_empty() and screen.state.cursor != screen.state.map.hero:
+		if screen.state.cursor in screen.state.wayfinding.pets:
+			_title.text = "Pet in the way"
+		else:
+			_title.text = "No clear route" if screen.state.map.is_explored(screen.state.cursor) else "Unexplored"
+		_title.add_theme_color_override("font_color", UiTheme.WARN)
+		return
+	if not _preview.is_empty():
+		var lead := "Up to" if _preview_action == "follow" and _preview.size() > 1 else "Travel  · "
+		var goal: Vector2i = _preview.back()
+		var steps := "%d %s" % [_preview.size(), "step" if _preview.size() == 1 else "steps"]
+		if screen.state.wayfinding.stairs.has(goal) and _preview_action in ["", "travel"]:
+			var stairs := "Stairs down" if screen.state.wayfinding.stairs[goal] in Terrain.DESCENTS else "Stairs up"
+			_title.text = stairs + ("  ·  " + steps if view.x > 300 else "")
+		else:
+			_title.text = lead + " " + steps
+		_title.add_theme_color_override("font_color", UiTheme.TEAL)
+		return
 	var level := screen.state.level_name(true)
 	var home := screen.world.away_from_hero()
 	var room := view.x - 78
 	var level_width := UiTheme.heading_font().get_string_size(level, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
-	var label := level if level_width <= room else "Map  ·  " + screen.state.level_name()
+	var label := level if get_viewport_rect().size.x >= 1260 and level_width <= room else "Map  ·  " + screen.state.level_name()
 	if room < 128:
 		label = screen.state.level_name()
-	_title.text = ("Center hero" if room >= 120 else "Center") if home else label
+	var center := GamepadRouter.hint("Center hero" if room >= 120 else "Center", "B  Center hero" if room >= 145 else "B  Center")
+	_title.text = center if home else label
+	if _show_other_routes():
+		_title.text = "Other routes" if room >= 125 else "Routes"
+		_title.tooltip_text = level + "  ·  View full map"
+		_title.add_theme_color_override("font_color", UiTheme.TEAL)
+		return
 	_title.tooltip_text = level + ("  ·  Return to your hero" if home else "  ·  Click for the full map. Drag the dungeon to pan.")
 	_title.add_theme_color_override("font_color", UiTheme.TEAL if home else UiTheme.GOLD)
+
+
+## A long search here does not mean the wall is solid. If the map
+## still has ordinary options, point them out without moving the hero.
+func _show_other_routes() -> bool:
+	return screen.state.wayfinding.has_other_routes() and not screen.world.away_from_hero() \
+		and not screen.state.map.blind and _preview.is_empty()
 
 
 func _rebuild() -> void:
 	var state := screen.state
 	_caption()
 	_image.fill(Color(0, 0, 0, 0))
+	_masonry.clear()
+	_contacts.clear()
+	_near_contact = false
+	_gates.clear()
 	for y in MapModel.HEIGHT:
 		for x in MapModel.WIDTH:
 			var pos := Vector2i(x, y)
@@ -159,16 +214,29 @@ func _rebuild() -> void:
 			var info := Terrain.classify(cell)
 			var color: Color = COLORS.get(info.kind, Color(0, 0, 0, 0))
 			if Terrain.STAIRS.has(info.cmap):
-				color = UiTheme.GOLD
+				color = StairsBadges.DOWN if info.cmap in Terrain.DESCENTS else UiTheme.GOLD
 			elif info.cmap in [33, 36, 37]:
 				color = Color("7fb8ff")
+			elif info.kind == Terrain.Kind.FLOOR and (x + y) % 2 == 1:
+				color = color.darkened(0.055)
 			if not state.map.is_visible(pos) and color.a > 0:
-				color = color.darkened(0.45)
+				color = color.lerp(Color("101926"), 0.48)
+			if info.kind == Terrain.Kind.WALL:
+				_masonry[pos] = color
+			elif info.kind == Terrain.Kind.DOOR_CLOSED:
+				_gates.append(pos)
 			var actor := str(cell.get("actorId", ""))
 			if actor != "" and actor != "hero":
-				color = Color("5af08c") if int(cell.get("glyphFlags", 0)) & 0x10 else Color("ff5a4a")
+				if pos.distance_squared_to(state.map.hero) <= 2:
+					_near_contact = true
+				if CellActions.is_pet(cell):
+					_contacts[pos] = "pet"
+				elif CellActions.is_friendly(cell):
+					_contacts[pos] = "peaceful"
+				else:
+					_contacts[pos] = "hostile" if CellActions._hostile(state, pos) else "unknown"
 			elif str(cell.get("semanticKind", "")) in ["object", "item"] and not cell.has("cmapIndex"):
-				color = Color("e8d27a")
+				_contacts[pos] = "item"
 			_image.set_pixel(x, y, color)
 	_texture.update(_image)
 	_fit()
@@ -192,6 +260,15 @@ func local_of_cell(cell: Vector2i) -> Vector2:
 	return _origin + (Vector2(cell) + Vector2(0.5, 0.5)) * _scale
 
 
+## During a short replay the engine already knows the destination.
+## Draw the dot with the walking sprite. Clicks still use the real map.
+func _hero_center() -> Vector2:
+	var actor := screen.world.actors.hero_node()
+	if is_instance_valid(actor) and Motion.enabled():
+		return _origin + actor.position * (_scale / ActorLayer.TILE)
+	return local_of_cell(screen.state.map.hero)
+
+
 func _draw_map() -> void:
 	_canvas.draw_rect(Rect2(Vector2.ZERO, view), UiTheme.WELL)
 	# Faint chart lines sit behind the explored area.
@@ -200,22 +277,191 @@ func _draw_map() -> void:
 	for row in range(1, int(view.y / 22.0)):
 		_canvas.draw_line(Vector2(0, row * 22), Vector2(view.x, row * 22), Color(UiTheme.LINE, 0.14))
 	_canvas.draw_texture_rect(_texture, Rect2(_origin, Vector2(MapModel.WIDTH, MapModel.HEIGHT) * _scale), false)
+	_draw_structure()
+	if _show_other_routes():
+		var ways := screen.state.wayfinding
+		for pos: Vector2i in ways.doors + ways.passages.keys():
+			var at := local_of_cell(pos)
+			var radius := clampf(_scale * 0.75, 6.2, 10)
+			_canvas.draw_arc(at, radius, 0, TAU, 32, UiTheme.WELL, 3.6, true)
+			_canvas.draw_arc(at, radius, 0, TAU, 32, UiTheme.TEAL, 1.8, true)
+	for step in _preview:
+		var dot := local_of_cell(step)
+		var radius := clampf(_scale * 0.20, 1.2, 3.0)
+		_canvas.draw_circle(dot, radius + 0.9, UiTheme.WELL)
+		_canvas.draw_circle(dot, radius, UiTheme.TEAL)
+	if not _preview.is_empty():
+		var span := Vector2.ONE * maxf(_scale, 6.0)
+		_canvas.draw_rect(Rect2(local_of_cell(_preview[-1]) - span * 0.5, span), UiTheme.TEAL, false, 1.3)
 	var hero := screen.state.map.hero
-	if hero.x >= 0:
-		var center := local_of_cell(hero)
-		var r := 3.0 + (sin(_pulse * 4.0) if Motion.enabled() else 0.0)
-		_canvas.draw_arc(center, r + 3.0, 0, TAU, 24, UiTheme.GOLD, 1.5, true)
-		_canvas.draw_circle(center, r + 1.5, Color(0, 0, 0, 0.6))
-		_canvas.draw_circle(center, r, Color.WHITE)
+	for pos: Vector2i in screen.state.wayfinding.last_seen:
+		StairsBadges.draw_paw(_canvas, local_of_cell(pos), clampf(_scale * 0.6, 4.0, 6.3))
+	for pos: Vector2i in screen.state.wayfinding.traps:
+		if pos != hero and screen.state.map.cell(pos).get("actorId", "") == "":
+			StairsBadges.draw_hazard(_canvas, local_of_cell(pos), clampf(_scale * 0.58, 3.6, 6.0), screen.state.map.is_visible(pos))
+	for pos: Vector2i in screen.state.wayfinding.passages:
+		if not _preview.is_empty() and _preview.back() == pos:
+			continue
+		var direction := screen.state.wayfinding.passage_direction(pos)
+		StairsBadges.draw_passage(_canvas, local_of_cell(pos), direction, clampf(_scale * 0.45, 2.5, 5.2), true)
+	for pos: Vector2i in screen.state.wayfinding.stairs:
+		var down: bool = screen.state.wayfinding.stairs[pos] in Terrain.DESCENTS
+		var radius := _hero_stair_radius() if pos == hero else clampf(_scale * 0.52, 4.5, 8.0)
+		var center := local_of_cell(pos)
+		if _contacts.has(pos):
+			# One composite badge keeps the stairs visible under a pet
+			# or monster. A separate dot would land on a neighboring cell.
+			radius = clampf(_scale * 0.35, 3.7, 6.0)
+			_canvas.draw_circle(center, radius + 3.1, UiTheme.WELL, true, -1, true)
+			_canvas.draw_circle(center, radius + 2.4, CONTACT_COLORS[_contacts[pos]], true, -1, true)
+		StairsBadges.draw_arrow(_canvas, center, down, radius, StairsBadges.DOWN if down else UiTheme.GOLD)
+	# Contacts stay legible next to the stair badge and travel dots.
+	for pos: Vector2i in _contacts:
+		if not screen.state.wayfinding.stairs.has(pos):
+			draw_contact(_canvas, local_of_cell(pos), _contacts[pos], clampf(_scale * 0.42, 2.0, 6.4))
+
+
+func _hero_stair_radius() -> float:
+	return clampf(_scale * 0.49, 2.8, 5.2) if _near_contact else 5.2
+
+
+## At room scale give the walls a lip and doors a lit frame. Once
+## the level fills the map the flat terrain colors carry the detail.
+func _draw_structure() -> void:
+	if _scale < 7.0:
+		return
+	var extent := Vector2.ONE * _scale
+	for pos: Vector2i in _masonry:
+		var wall := Rect2(local_of_cell(pos) - extent * 0.5, extent)
+		var base: Color = _masonry[pos]
+		_canvas.draw_rect(wall.grow(-0.5), base.darkened(0.38))
+		_canvas.draw_rect(Rect2(wall.position + Vector2(1, 0.7), extent - Vector2(1.5, 2.8)), base)
+		_canvas.draw_rect(Rect2(wall.position + Vector2(0.7, 0.4), Vector2(_scale - 1.5, 1.2)), base.lightened(0.32))
+	for pos in _gates:
+		var frame := Rect2(local_of_cell(pos) - extent * 0.5, extent)
+		_canvas.draw_rect(frame.grow(-1.0), Color("382215"), false, 1.4)
+		_canvas.draw_line(frame.get_center() - Vector2(0, _scale * 0.25),
+				frame.get_center() + Vector2(0, _scale * 0.25), Color("382215"), 1.2)
+
+
+## Shape and color both distinguish the pet, peaceful creatures and threats.
+static func draw_contact(canvas: CanvasItem, center: Vector2, kind: String, radius: float) -> void:
+	var ink := UiTheme.WELL
+	match kind:
+		"hostile":
+			var points := PackedVector2Array([center + Vector2.UP * radius, center + Vector2.RIGHT * radius,
+					center + Vector2.DOWN * radius, center + Vector2.LEFT * radius, center + Vector2.UP * radius])
+			canvas.draw_polyline(points, ink, 2.4, true)
+			canvas.draw_colored_polygon(points, CONTACT_COLORS[kind])
+		"pet":
+			canvas.draw_circle(center, radius + 0.9, ink, true, -1, true)
+			canvas.draw_circle(center, radius, CONTACT_COLORS[kind], true, -1, true)
+			if radius > 3.4:
+				canvas.draw_arc(center, radius * 0.54, 0, TAU, 18, ink, 1.1, true)
+		"peaceful":
+			canvas.draw_circle(center, radius + 0.8, ink, true, -1, true)
+			canvas.draw_arc(center, radius * 0.74, 0, TAU, 20, CONTACT_COLORS[kind], maxf(1.6, radius * 0.43), true)
+		"unknown":
+			canvas.draw_circle(center, radius, CONTACT_COLORS[kind], true, -1, true)
+		"item":
+			canvas.draw_circle(center, radius * 0.7, ink, true, -1, true)
+			canvas.draw_circle(center, radius * 0.5, CONTACT_COLORS[kind], true, -1, true)
+
+
+func _enter_tree() -> void:
+	RenderingServer.frame_pre_draw.connect(_position_hero)
+
+
+func _exit_tree() -> void:
+	RenderingServer.frame_pre_draw.disconnect(_position_hero)
+
+
+## Tweens advance after the minimap's draw commands have been queued.
+## Move just the dot at render time so it and the sprite share a frame.
+func _position_hero() -> void:
+	_hero_dot.visible = screen.state.map.hero.x >= 0
+	_hero_dot.position = _hero_center()
+
+
+func _draw_hero() -> void:
+	var r := 3.0 + (sin(_pulse * 4.0) if Motion.enabled() else 0.0)
+	var hero := screen.state.map.hero
+	if screen.state.wayfinding.stairs.has(hero) and _hero_dot.position.distance_to(local_of_cell(hero)) < 1.5:
+		# Ring the stationary arrow once the walking sprite has arrived.
+		_hero_dot.draw_arc(Vector2.ZERO, _hero_stair_radius() + 1.1, 0, TAU, 24, Color.WHITE, 1.4, true)
+		if not _near_contact or _scale > 13:
+			_hero_dot.draw_arc(Vector2.ZERO, r + 5.8, 0, TAU, 24, UiTheme.GOLD, 1.4, true)
+		return
+	if _near_contact and _scale < 10.0:
+		var dot := clampf(_scale * 0.42, 1.7, 3.5)
+		_hero_dot.draw_circle(Vector2.ZERO, dot + 1.2, UiTheme.GOLD, true, -1, true)
+		_hero_dot.draw_circle(Vector2.ZERO, dot, Color.WHITE, true, -1, true)
+		return
+	_hero_dot.draw_arc(Vector2.ZERO, r + 3.0, 0, TAU, 24, UiTheme.GOLD, 1.5, true)
+	_hero_dot.draw_circle(Vector2.ZERO, r + 1.5, Color(0, 0, 0, 0.6))
+	_hero_dot.draw_circle(Vector2.ZERO, r, Color.WHITE)
+
+
+func _clear_preview() -> void:
+	if _preview.is_empty() and _preview_action == "":
+		return
+	_preview.clear()
+	_preview_action = ""
+	screen.world.preview_route(Wayfinding.NONE)
+	_canvas.queue_redraw()
+	_caption()
+
+
+func preview_route(cell: Vector2i, action := "") -> void:
+	_preview = screen.state.wayfinding.path_to(cell)
+	_preview_action = action if action == "travel" or not _preview.is_empty() else ""
+	screen.world.preview_route(cell if not _preview.is_empty() else Wayfinding.NONE, _preview_action == "next-wall")
+	_canvas.queue_redraw()
+	_caption()
+
+
+func clear_action_preview(action: String) -> void:
+	if _preview_action == action:
+		_clear_preview()
 
 
 func _on_input(event: InputEvent) -> void:
+	if not event is InputEventMouse:
+		return
+	var cell := Vector2i(((event.position - _origin) / _scale).floor())
+	if event is InputEventMouseMotion:
+		_canvas.tooltip_text = screen.state.wayfinding.last_seen.get(cell, "")
+		if _contacts.has(cell) and screen.state.map.is_visible(cell):
+			var detail := CellDescriber.describe(screen.state, cell)
+			_canvas.tooltip_text = str(detail.get("title", ""))
+			if _contacts[cell] not in ["item", "unknown"]:
+				_canvas.tooltip_text += "  ·  " + ItemText.sentence(_contacts[cell])
+		var delta := (cell - screen.state.map.hero).abs()
+		if maxi(delta.x, delta.y) > 1 and screen.input_router.can_use_map_actions() and not screen.state.map.blind:
+			if screen.state.wayfinding.traps.has(cell):
+				var intent := CellActions.click_intent(screen.state, cell)
+				preview_route(intent.get("destination", Wayfinding.NONE))
+			else:
+				preview_route(cell)
+		else:
+			_clear_preview()
+		# A travel preview already identifies the stairs in the title.
+		if screen.state.wayfinding.stairs.has(cell) and _preview.is_empty():
+			var down: bool = screen.state.wayfinding.stairs[cell] in Terrain.DESCENTS
+			if _canvas.tooltip_text != "":
+				_canvas.tooltip_text += "  ·  "
+			_canvas.tooltip_text += "Stairs down" if down else "Stairs up"
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var cell := Vector2i(((event.position - _origin) / _scale).floor())
 		# Travel only: a click on or next to the hero would act on that square
 		# (stairs, throne, fountain) or step and attack.
 		var near := maxi(absi(cell.x - screen.state.map.hero.x), absi(cell.y - screen.state.map.hero.y)) <= 1
 		if screen.input_router.can_use_map_actions() and screen.state.map.is_explored(cell) and not near:
-			screen.send_map_click(cell)
+			if screen.state.wayfinding.traps.has(cell):
+				var intent := CellActions.click_intent(screen.state, cell)
+				if intent.id == "approach":
+					screen.input_router.run_cell_action(cell, intent)
+			else:
+				screen.send_map_click(cell)
 		elif screen.state.request.get("kind") == "map_target":
 			screen.send_map_click(cell)

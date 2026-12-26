@@ -133,7 +133,7 @@ func run() -> void:
 	for child in game.hud.action_bar._context_box.get_children():
 		if child is Button and str(child.text).begins_with("Pick up") and not child.is_queued_for_deletion():
 			pickup = child
-	if expect(pickup != null and pickup.text == "Pick up…", "the bar offers Pick up… over two stacks (%s)" % (pickup.text if pickup else "")):
+	if expect(pickup != null and pickup.text == "Pick up…  ·  2 stacks", "the bar offers Pick up… over two stacks (%s)" % (pickup.text if pickup else "")):
 		await click_control(pickup)
 		await get_tree().create_timer(0.4).timeout
 		var floor_view := game.dialogs.active as ContainerScreen

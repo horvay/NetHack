@@ -37,15 +37,23 @@ func run() -> void:
 	if not expect(pack._count_spin.value == 4 and commands_run(0, since).is_empty(), "entering 4 sends nothing"):
 		await screenshot("count-field")
 		return
+	var organize := pack._detail.find_child("Action_adjust", true, false) as Button
+	expect(organize != null and pack._detail_scroll.get_global_rect().encloses(organize.get_global_rect()), "the last two actions fit above the scroll boundary")
 	await screenshot("choose-four")
 	mark()
-	await drag_between(tile.get_global_rect().get_center(), pack.floor_strip.get_global_rect().get_center(), "drag-four")
+	var target := pack.floor_strip.get_global_rect().get_center()
+	await drag_to(tile.get_global_rect().get_center(), target)
+	await screenshot("drag-four")
+	expect("Drop 4 of 12" in pack._facts.text and "arrow" in pack._facts.text.to_lower(), "the carried amount and item stay together in the header")
+	expect(pack.floor_strip.manage.text == "Drop 4", "the drop target confirms the selected amount")
+	await release_drag(target)
 	await wait_for_command_prompt(7)
 	await get_tree().create_timer(0.45).timeout
 	if not expect(game.dialogs.active == pack and _stack(id, 8, 4), "four dropped and eight still quivered"):
 		await screenshot("dropped")
 		return
 	expect(game.state.status.turn() == turn + 1 and game.state.map.hero == hero, "the count never moved the hero")
+	expect("Drop 4 of 12" not in pack._facts.text, "dropping restores the pack summary")
 	await screenshot("eight-left")
 	await click_control(_tile())
 	await get_tree().create_timer(0.3).timeout

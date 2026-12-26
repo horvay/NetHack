@@ -74,6 +74,12 @@ func run() -> void:
 	expect(saved.extra_options == "pettype:cat" and saved.ascii_overlay and saved.ui_scale == 1.5 and saved.music_volume == music, "the restored settings persisted")
 	expect(not game.dialogs.owns_input() and events_named("bridge_command", since).is_empty() and game.state.status.turn() == turn, "no clicks reached the game")
 	await screenshot("saved-in-play")
+	var walls := game.state.wayfinding.current_room().grow(1)
+	var nw := game.world.screen_of_cell(walls.position)
+	var ne := game.world.screen_of_cell(Vector2i(walls.end.x - 1, walls.position.y))
+	expect(not game.hud.hero_card.get_global_rect().has_point(nw)
+			and not game.hud.minimap.get_global_rect().has_point(ne),
+			"corner glyphs clear both panels at 150%%, %s and %s" % [nw, ne])
 
 
 func _tab(page: String) -> void:

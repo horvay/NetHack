@@ -48,11 +48,28 @@ signal pile_shown(lines: Array, feature: String)
 enum WindowType { MESSAGE = 1, STATUS = 2, MAP = 3, MENU = 4, TEXT = 5, PERMINVENT = 6 }
 
 var map := MapModel.new()
+var wayfinding := Wayfinding.new()
+var _search_at := Wayfinding.NONE
+var _search_serial := -1
+var _search_turn := 0
+var _rest_turns := 0
+var _rest_hp := 0
+var _rest_power := 0
+var _rest_interrupted := false
+signal searched
+signal rested(result: String)
 var status := StatusModel.new()
 var messages := MessageLog.new()
 ## A title for the next item menu NetHack leaves untitled, from the choice
 ## that led to it ("Look up which item?"); cleared at the command prompt.
 var next_menu_title := ""
+var pet_names: Dictionary = {}
+var creature_status: Dictionary = {}
+var _prompt_depth := 0
+var _prompt_hp := -1
+var _prompt_polymorphed := false
+## The box broke underfoot. Its contents, if any, may still be unseen.
+var debris_here := false
 var inventory: Array = []
 var inventory_revision := 0
 var extcmd_catalog: Array = []
@@ -67,6 +84,10 @@ var start_messages: Array[String] = []
 var prompted := false
 ## How many spells the hero knows (shim_spell_availability); -1 = unknown.
 var known_spells := -1
+var form_can_kick := true
+var can_force_lock := false
+var can_struggle := false
+var cast_spell := ""
 ## NetHack's direction keys in its own order: W NW N NE E SE S SW down up.
 ## Changes to digits when the number_pad option is on.
 var dirchars := "hykulnjb><"
@@ -77,6 +98,8 @@ var queued_count_inputs := 0
 var cursor := Vector2i(-1, -1)
 ## Direction of the hero's last move or fight command (for feedback).
 var last_direction := Vector2i.ZERO
+var resisted_door := Wayfinding.NONE
+var blocked_boulder := Wayfinding.NONE
 signal cursor_moved(cell: Vector2i)
 var dying := false
 var ended := false
@@ -101,6 +124,7 @@ func last_question() -> String:
 	return _last_question
 var _map_dirty := false
 var _in_getpos := false
+var _target_cell := Wayfinding.NONE
 var _getpos_buffer: Array[String] = []
 ## Cells printed since the last delay_output, and the beats so far.
 var _segment: Dictionary = {}
@@ -133,6 +157,8 @@ func apply(event: Dictionary) -> void:
 			_set_skill_ready(false)
 		return
 	var name := str(event.get("name", ""))
+	if name in ["shim_yn_function", "bridge_direction_prompt"] and event.has("power") and status.sync_power(int(event.power)):
+		status_changed.emit()
 	if name in INPUT_WAITS:
 		_input_wait_seen = true
 	var direct := RegEx.create_from_string("^shim_(ground_transfer|container_transfer|container_snapshot|equipment_change|terrain_action)_(accepted|queued|confirmed|rejected)$").search(name)
@@ -152,7 +178,7 @@ func apply(event: Dictionary) -> void:
 				spells_changed.emit()
 		"bridge_seed":
 			# A restored game is reseeded at random: that seed means nothing.
-			seed = "" if restored else str(event.get("seed", ""))
+			seed = "" if restored or event.get("source") == "system" else str(event.get("seed", ""))
 		"shim_number_pad":
 			number_pad = int(event.get("enabled", 0)) != 0
 			var keys := str(event.get("directionKeys", ""))
@@ -172,6 +198,9 @@ func apply(event: Dictionary) -> void:
 			if MapModel.in_bounds(at):
 				_segment[MapModel.index_of(at)] = event
 		"shim_delay_output":
+			# A beat after a prompt means the engine is moving again.
+			# A run prefix and its direction can arrive in one batch.
+			_input_wait_seen = false
 			_frames.append({"cells": _segment, "hero": map.hero})
 			_segment = {}
 		"shim_ground_pile_snapshot":
@@ -187,6 +216,10 @@ func apply(event: Dictionary) -> void:
 		"shim_putstr":
 			_putstr(event)
 		"shim_raw_print", "shim_raw_print_bold":
+			# The live Repeat banner already tracks command digits and
+			# backspace. A stale count in the log suggests it is still active.
+			if str(event.get("text", "")).begins_with("Count: ") and str(event.text).trim_prefix("Count: ").is_valid_int():
+				return
 			if not prompted and _config_error(str(event.get("text", ""))):
 				return
 			if not prompted:
@@ -207,6 +240,9 @@ func apply(event: Dictionary) -> void:
 		"bridge_vision":
 			var level_change := map.apply_vision(event)
 			if level_change:
+				debris_here = false
+				resisted_door = Wayfinding.NONE
+				blocked_boulder = Wayfinding.NONE
 				level_changed.emit(map.depth)
 			_map_dirty = true
 		"shim_start_menu":
@@ -231,7 +267,30 @@ func apply(event: Dictionary) -> void:
 				_add_message("NetHack didn't understand some Extra NetHack options (Settings): %s" % "; ".join(_config_errors), 0)
 				_config_errors.clear()
 			prompted = true
-			_set_request({"kind": "command", "event": event})
+			pet_names = event.get("visiblePetNames", {})
+			var conditions: Dictionary = event.get("visibleCreatureStatus", {})
+			if conditions != creature_status:
+				creature_status = conditions
+				_map_dirty = true
+			form_can_kick = event.get("formCanKick", true)
+			can_force_lock = event.get("canForceLock", false)
+			var caught: bool = event.get("canStruggle", false)
+			if caught != can_struggle:
+				can_struggle = caught
+				_map_dirty = true
+			if event.has("turn") and status.sync_turn(int(event.turn)):
+				status_changed.emit()
+			# A level fade can hide the damage number when falling through
+			# a shaft. Show the net change at the next command boundary.
+			if _prompt_depth > 0 and map.depth > _prompt_depth and _prompt_hp > status.hp() \
+					and status.hp() > 0 and status.polymorphed == _prompt_polymorphed:
+				_log("Reached depth %d · %d HP" % [map.depth, status.hp() - _prompt_hp], 0)
+			_prompt_depth = map.depth
+			_prompt_hp = status.hp()
+			_prompt_polymorphed = status.polymorphed
+			_set_request({"kind": "command", "event": event,
+				"confirms_prayer": event.get("confirmsPrayer", false),
+				"confirms_trap": event.get("confirmsTrap", false)})
 		"bridge_direction_prompt":
 			var purpose := str(event.get("promptPurpose", "prompt.direction"))
 			var kind := "map_target" if purpose == "prompt.mapTarget" else ("direction" if purpose == "prompt.direction" else "key")
@@ -303,6 +362,13 @@ func end_batch() -> void:
 	_input_wait_seen = false
 	if _map_dirty:
 		_map_dirty = false
+		wayfinding.update(map, can_struggle)
+		if blocked_boulder != Wayfinding.NONE and not CellActions.is_boulder(map.cell(blocked_boulder)):
+			blocked_boulder = Wayfinding.NONE
+		if resisted_door != Wayfinding.NONE and not wayfinding.doors.has(resisted_door):
+			resisted_door = Wayfinding.NONE
+		if is_waiting_for_command() and not map.blind and not status.active_conditions().any(func(c: Dictionary) -> bool: return c.id == "hallu"):
+			wayfinding.remember_pets(map, status.turn(), pet_names)
 		map_changed.emit()
 
 
@@ -311,6 +377,14 @@ signal question_answered(query: String, key: String)
 
 
 func _note_answer(event: Dictionary) -> void:
+	# Match the actual choice, including letters sent before the menu
+	# finished drawing. The selected spell can still fail before aiming.
+	if event.get("name") == "bridge_menu_answer" and event.get("menuPurpose") == "spell.rows" and str(request.get("prompt", "")).to_lower().contains("cast"):
+		var menu: Dictionary = magic_rows.get(str(event.get("menuId", "")), {})
+		for row in menu.get("rows", []):
+			if row.get("selector") == event.get("selectors"):
+				cast_spell = ItemText.sentence(str(row.name))
+				break
 	if str(event.get("name", "")) == "bridge_prompt_answer" and _last_question != "":
 		# (Keycode 0: no answer, as when Esc backs out of "Which ring-finger?".)
 		var keycode := int(event.get("keycode", 0))
@@ -320,33 +394,96 @@ func _note_answer(event: Dictionary) -> void:
 		save_confirmed = true
 
 
+func begin_search(rest_turns: int) -> void:
+	_search_at = map.hero
+	_search_serial = messages.serial
+	_search_turn = status.turn()
+	_rest_turns = rest_turns
+	_rest_hp = status.hp()
+	_rest_power = status.energy()
+	_rest_interrupted = false
+
+
+func _finish_search(kind: String) -> void:
+	var at := _search_at
+	_search_at = Wayfinding.NONE
+	if kind != "command" or at != map.hero or ending:
+		return
+	# An ambient sound is not evidence of a failed command. Tally time
+	# spent in place even if NetHack had other news, but don't bury it.
+	var elapsed := status.turn() - _search_turn
+	if elapsed > 0 or _search_serial == messages.serial:
+		wayfinding.record_search(map, maxi(elapsed, 1), _rest_turns == 0 and _search_serial == messages.serial)
+		searched.emit()
+	if _rest_turns > 0:
+		if elapsed > 0:
+			var result := "Rested %d %s" % [elapsed, "turn" if elapsed == 1 else "turns"]
+			# Heroes with speed can finish the whole count in fewer world
+			# turns. Only call it an interruption if NetHack reported one.
+			if _rest_interrupted and elapsed < _rest_turns:
+				result = "Rest interrupted · %d of %d turns" % [elapsed, _rest_turns]
+			var healed := status.hp() - _rest_hp
+			if healed > 0:
+				result += " · +%d HP" % healed
+			var recovered := status.energy() - _rest_power
+			if recovered > 0:
+				result += " · +%d Power" % recovered
+			# Keep any new danger or discovery in the feed, even at the
+			# largest UI scale where only one line of it may fit.
+			messages.note(result, status.turn(), "info")
+			rested.emit(result)
+		return
+	if _search_serial != messages.serial:
+		return
+	var caption := "Searched nearby. No luck yet." if elapsed <= 1 else "Searched for %d turns. No luck yet." % elapsed
+	var entry := messages.add(caption, status.turn(), 0)
+	entry.category = "search"
+	entry.search_turns = maxi(elapsed, 1)
+	entry.search_at = at
+	message_added.emit(entry)
+
+
 func _set_request(new_request: Dictionary) -> void:
 	answer_pending = false
 	var kind := str(new_request.get("kind", ""))
+	var cursor_text := ""
 	if kind != "busy":
 		queued_count_inputs = 0
+		if _search_at != Wayfinding.NONE:
+			_finish_search(kind)
 	if kind == "yn":
 		_last_question = str(new_request.get("query", ""))
 	elif kind == "command":
 		# Only the question just asked titles NetHack's untitled ? / * list.
 		_last_question = ""
+		cast_spell = ""
 	if kind == "map_target":
 		# Lines printed while the cursor moved describe the cursor cell.
 		if not _getpos_buffer.is_empty():
-			autodescribe.emit(_getpos_buffer[-1])
+			cursor_text = _getpos_buffer[-1]
 		_getpos_buffer.clear()
 		_in_getpos = true
+		_target_cell = cursor
 	elif kind != "busy" and _in_getpos:
 		_in_getpos = false
 		var lines := _getpos_buffer.duplicate()
 		_getpos_buffer.clear()
 		for line in lines:
 			# "f      a cat (tame kitten)": drop NetHack's map-symbol column.
-			_log(DialogHost._strip_symbol(line), 0)
+			var full := DialogHost._strip_symbol(line)
+			var caption := DialogHost.look_caption(line)
+			_log(full, 0, false, ItemText.sentence(caption) if caption != full else "")
 		if not lines.is_empty():
-			getpos_result.emit(lines, cursor)
+			# NetHack can already have moved its display cursor back to
+			# the hero. Use the square picked at the last target prompt.
+			getpos_result.emit(lines, _target_cell)
+		_target_cell = Wayfinding.NONE
 	request = new_request
 	request_changed.emit(request)
+	# The target prompt replaces the previous banner. Describe the
+	# newly selected square only once the new controls are in place.
+	if cursor_text != "" and is_same(request, new_request):
+		autodescribe.emit(cursor_text)
 
 
 func _window(id: int) -> Dictionary:
@@ -412,6 +549,9 @@ func _move_hero(pos: Vector2i) -> void:
 	if pos == map.hero:
 		return
 	var from := map.hero
+	resisted_door = Wayfinding.NONE
+	blocked_boulder = Wayfinding.NONE
+	debris_here = false
 	map.hero = pos
 	hero_moved.emit(from, pos)
 
@@ -434,19 +574,65 @@ func _set_skill_ready(ready: bool, kind := "") -> void:
 	skill_ready_changed.emit(ready)
 
 
+const SQUEEZE_MESSAGE := "However, you can squeeze yourself into a small opening."
+
+
 func _add_message(text: String, attr: int) -> void:
+	# A failed close has the same message. Remember an attempt to open
+	# only when that exact square still shows a closed door.
+	if text == "The door resists!" and last_direction != Vector2i.ZERO and wayfinding.doors.has(map.hero + last_direction):
+		resisted_door = map.hero + last_direction
+	elif "door is locked" in text.to_lower():
+		resisted_door = Wayfinding.NONE
+	if _search_at != Wayfinding.NONE and _rest_turns > 0 and text.strip_edges() == "You stop searching.":
+		_rest_interrupted = true
+		messages.note(text, status.turn(), "info")
+		return
+	# Only a reported obstruction can change the next click. A creature
+	# beyond an opaque boulder is not a reason to inspect its square.
+	if "monster behind the boulder." in text or text.ends_with(" on the other side.") or text.ends_with("cannot move the boulder."):
+		var rock := map.hero + last_direction
+		if last_direction != Vector2i.ZERO and map.is_visible(rock) and CellActions.is_boulder(map.cell(rock)):
+			blocked_boulder = rock
+	# A shove can print three lines before the monster gets a turn.
+	# Keep the cause in the feed and the full exchange in History.
+	if text.begins_with("Perhaps that's why ") and text.ends_with(" cannot move it."):
+		messages.note(text, status.turn(), "info")
+		return
+	if text == "You see here a boulder." and not messages.entries.is_empty() and messages.entries.back().text == SQUEEZE_MESSAGE:
+		messages.note(text, status.turn(), "info")
+		return
+	if text == SQUEEZE_MESSAGE:
+		_log(text, attr, false, "You squeeze in beside the boulder.")
+		return
 	var confident := RegEx.create_from_string("(?i)you feel more confident in your (.+?) skills").search(text)
 	if confident:
 		_set_skill_ready(true, confident.get_string(1))
 	if _in_getpos and text.strip_edges() != "":
 		_getpos_buffer.append(text.strip_edges())
 		return
+	if text.begins_with('You read: "') or text.begins_with('You feel the words: "'):
+		var quote := text.substr(text.find('"'))
+		if MessageLog.partly_legible(quote):
+			_log(text, attr, false, "Partly legible · " + quote)
+			return
+	# NetHack prints coins as an inventory letter ("$ - 3 gold pieces").
+	# The HUD distinguishes money received from money still on the floor.
+	if text.begins_with("$ - ") and "gold piece" in text:
+		var amount := text.trim_prefix("$ - ").get_slice(" ", 0)
+		if amount == "a" or amount.is_valid_int():
+			_log(text, attr, false, "Picked up %s gold." % ("1" if amount == "a" else amount))
+			return
 	_log(text, attr)
 
 
 ## history: restored from a save (no sound, no feedback).
-func _log(text: String, attr: int, history := false) -> void:
+func _log(text: String, attr: int, history := false, caption := "") -> void:
+	if not history and text.begins_with("In fact, you've totally destroyed "):
+		debris_here = true
 	var entry := messages.add(text, status.turn(), attr)
+	if caption != "" and not entry.is_empty():
+		entry.caption = caption
 	if history and not entry.is_empty():
 		entry["history"] = true
 	if not entry.is_empty():
@@ -459,7 +645,7 @@ func _open_question(event: Dictionary) -> void:
 		return
 	# "default": the answer Enter gives (the bridge sends NetHack's def).
 	_set_request({"kind": "yn", "query": str(event.get("query", "")), "choices": str(event.get("choices", "")),
-		"default": str(event.get("default", "")), "purpose": str(event.get("promptPurpose", "")), "event": event})
+		"force_method": str(event.get("forceMethod", "")), "default": str(event.get("default", "")), "purpose": str(event.get("promptPurpose", "")), "event": event})
 
 
 var _config_errors: Array[String] = []
@@ -527,6 +713,7 @@ func count_prefix(count: int) -> String:
 ## Records a position the player picked with the mouse (NetHack takes a
 ## click without moving its cursor there).
 func note_target(cell: Vector2i) -> void:
+	_target_cell = cell
 	cursor = cell
 	cursor_moved.emit(cell)
 

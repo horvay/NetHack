@@ -1,0 +1,26 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "map/tiny-treasury",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 4,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -1, "dy": -1 },
+      "rows": ["----", "|..|", "|..|", "----"]
+    },
+    "terrain": []
+  },
+  "ground": [
+    { "at": "hero", "object": { "typeId": "GOLD_PIECE", "quantity": 63 } },
+    { "at": "east", "object": { "typeId": "GOLD_PIECE", "quantity": 24 } },
+    { "at": "south", "object": { "typeId": "GOLD_PIECE", "quantity": 77 } },
+    { "at": { "dx": 1, "dy": 1 }, "object": { "typeId": "GOLD_PIECE", "quantity": 58 } }
+  ],
+  "inventory": [],
+  "monsters": [],
+  "expectedPublicFacts": { "mapAffordances": ["two-by-two room", "gold"] }
+}

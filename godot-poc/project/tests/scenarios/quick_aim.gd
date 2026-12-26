@@ -30,7 +30,7 @@ func run() -> void:
 		return
 	var hero := game.state.map.hero
 	var turn := game.state.status.turn()
-	var id := game.quick_items.ids[4]
+	var id: int = game.quick_items.ids[4]
 	var since := events.size()
 	var from := shortcut.get_global_rect().get_center()
 	await drag_between(from, game.world.screen_of_cell(hero + Vector2i.LEFT), "pet-protected")

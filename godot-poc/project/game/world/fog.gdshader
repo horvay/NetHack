@@ -33,10 +33,15 @@ void fragment() {
 	// In sight: lit rooms at full strength, dark areas lit by the hero's torch.
 	// The same light falls on the walls and the floor. Warm near the hero,
 	// cool in the distance. Preserve highlights on bright sprites.
-	vec3 shade = mix(vec3(0.77, 0.91, 1.03), vec3(1.35, 1.12, 0.83), torch);
-	vec3 seen = base * (0.33 + 0.71 * light) * shade;
+	vec3 shade = mix(vec3(0.74, 0.93, 1.08), vec3(1.39, 1.13, 0.87), torch);
+	// A broad falloff and a small, warm pool at the player's feet.
+	vec3 seen = base * (0.34 + 0.70 * light) * shade;
+	seen += vec3(0.102, 0.058, 0.012) * (1.0 - smoothstep(0.15, 1.5, dist)) * light;
 	seen += base * torch_color * torch * (1.0 - v.g) * 0.24;
-	seen = mix(seen, max(seen, base), smoothstep(0.48, 0.9, max(base.r, max(base.g, base.b))) * light);
+	// Keep the printed colors of fur, metal and flames as they approach
+	// white. A flat clamp here would erase the detail on pale creatures.
+	float highlight = smoothstep(0.41, 0.86, max(base.r, max(base.g, base.b)));
+	seen = mix(seen, base * vec3(1.02, 0.99, 0.97), highlight * light * 0.94);
 
 	// Remembered: cold, desaturated, dim.
 	float lum = dot(base, vec3(0.299, 0.587, 0.114));

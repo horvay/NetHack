@@ -116,7 +116,7 @@ func _tile(choice: Dictionary, compact := false) -> Button:
 	var lit := bool(choice.preselected)
 	button.add_theme_stylebox_override("normal", UiTheme.panel_style(Color(UiTheme.GOLD, 0.12) if lit else Color(1, 1, 1, 0.04), Color(UiTheme.GOLD, 0.7) if lit else Color(1, 1, 1, 0.12), 12, 1, 0))
 	button.add_theme_stylebox_override("hover", UiTheme.panel_style(Color(UiTheme.GOLD, 0.16), Color(UiTheme.GOLD, 0.9), 12, 2, 0))
-	button.add_theme_stylebox_override("focus", UiTheme.panel_style(Color(0, 0, 0, 0), Color(UiTheme.GOLD, 1.0), 12, 2, 0))
+	button.add_theme_stylebox_override("focus", UiTheme.panel_style(Color.TRANSPARENT, UiTheme.TEAL, 12, 3, 0))
 	button.add_theme_stylebox_override("pressed", UiTheme.panel_style(Color(UiTheme.GOLD, 0.24), Color(UiTheme.GOLD, 1.0), 12, 2, 0))
 	button.pressed.connect(_pick.bind(choice))
 	var column := VBoxContainer.new()
@@ -137,6 +137,8 @@ func _tile(choice: Dictionary, compact := false) -> Button:
 		column.add_child(icon)
 	var label := Label.new()
 	label.text = str(choice.text).substr(0, 1).to_upper() + str(choice.text).substr(1)
+	# Keep the two keystrokes in a quoted command together when wrapping.
+	label.text = label.text.replace("'m O'", "'m\u00a0O'")
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 16)

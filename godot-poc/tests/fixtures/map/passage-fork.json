@@ -1,0 +1,41 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "map/passage-fork",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": {
+    "placement": "current"
+  },
+  "level": {
+    "safeAreaAroundHero": 10,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": {
+        "dx": -4,
+        "dy": -3
+      },
+      "rows": [
+        "---------              ",
+        "|.......|              ",
+        "|.......|              ",
+        "|...<.../##########    ",
+        "|.......|    #    #    ",
+        "|.......|    #    #    ",
+        "|.......|    #    #### ",
+        "---------    ####      ",
+        "                       "
+      ]
+    },
+    "terrain": []
+  },
+  "ground": [],
+  "monsters": [],
+  "inventory": [],
+  "expectedPublicFacts": {
+    "mapAffordances": [
+      "open door",
+      "unexplored passage"
+    ]
+  }
+}

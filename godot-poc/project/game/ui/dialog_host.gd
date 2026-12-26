@@ -22,6 +22,19 @@ var _target_detail := ""
 static func _strip_symbol(text: String) -> String:
 	var found := RegEx.create_from_string("^\\S\\s{2,}(.+)$").search(text.strip_edges())
 	return found.get_string(1) if found else text.strip_edges()
+
+
+## Farlook may list every meaning of a map symbol, followed by the
+## actual public observation in parentheses. Keep the full line in
+## history and show the specific observation on the map.
+static func look_caption(text: String) -> String:
+	var line := _strip_symbol(text)
+	var detail := line.find(" (")
+	if line != text.strip_edges() and detail > 0 and line.left(detail).contains(" or ") and line.ends_with(")"):
+		return line.substr(detail + 2).trim_suffix(")")
+	return line
+
+
 ## A cell to pick automatically when the next map-target prompt opens
 ## (set by "Look closely" on a cell).
 var pending_target := Vector2i(-1, -1)
@@ -42,7 +55,7 @@ func setup(game_screen: GameScreen) -> void:
 	screen.state.text_window_shown.connect(_on_text_window)
 	screen.state.autodescribe.connect(func(text: String) -> void:
 		if banner.visible and str(active_request.get("kind", "")) == "map_target":
-			_target_detail = "\n" + _strip_symbol(text)
+			_target_detail = "\n" + look_caption(text)
 			relabel_banner())
 
 
@@ -69,24 +82,58 @@ func confirm_action(action: Dictionary, run: Callable) -> void:
 	if str(action.get("danger", "")) == "" or not Motion.confirm_dangerous():
 		run.call()
 		return
+	# A second Yes button (in a different place) adds no protection.
+	# If NetHack itself will ask, leave the decision to that prompt.
+	if action.get("id") == "step" and action.has("trap") and screen.state.request.get("confirms_trap", false) \
+			and not screen.state.status.active_conditions().any(func(c: Dictionary) -> bool: return c.id in ["conf", "stun"]):
+		# The native check in avoid_trap_andor_region covers known
+		# traps unless the move is impossible or clearly harmless.
+		run.call()
+		return
+	if action.get("id") == "pray" and screen.state.request.get("confirms_prayer", false):
+		run.call()
+		return
+	screen.input_router.clear_hover()
 	var confirm := ConfirmDialog.new()
 	var label := str(action.get("label", "Continue")).trim_suffix("…")
+	var target: Vector2i = action.get("target", Wayfinding.NONE)
+	var subject := ""
 	var detail := "This action can hurt your hero."
 	match str(action.get("id", "")):
 		"stairs":
 			label = "Leave the dungeon"
 			detail = "Going up these stairs ends this run. To continue later, use Save and exit in the menu."
+		"step", "descend-shaft":
+			if action.get("trap") in Terrain.SHAFTS:
+				detail = QuestionDialog.FALL_RISK
 		"eat", "eat-floor":
 			detail = "Some foods can harm your hero."
+		"puton":
+			label = "Put on"
+			subject = " this amulet"
+			detail = "Some amulets can choke you. A curse can prevent removal."
 		"break":
 			label = "Break this wand"
 			detail = "The wand will be destroyed. Its magic can harm you and anything nearby."
 		"pray":
-			detail = "Calling on your god too soon or too often can anger them."
+			detail = QuestionDialog.PRAYER_RISK
 		"attack":
-			detail = "This creature may be friendly. Attacking can turn it against you."
-	confirm.setup(label + "?", detail, label, run)
+			label = "Attack"
+			detail = "This creature may be friendly."
+			if screen.state.map.is_explored(target):
+				var cell := screen.state.map.cell(target)
+				var pet: bool = (int(cell.get("glyphFlags", 0)) & 0x10) != 0 or "monster.attitude.tame" in cell.get("actionAffordances", [])
+				var direction := screen.input_router.direction_name((target - screen.state.map.hero).sign())
+				var name := CellDescriber.public_name(cell)
+				var article := " your " if pet else " the "
+				subject = (" " if name != name.to_lower() else article) + name
+				detail = ItemText.sentence(direction) + ("  ·  Your pet" if pet else "  ·  Peaceful")
+	confirm.setup(label + subject + "?", detail, label, run)
+	if action.get("id") == "attack":
+		confirm.card_width = 392
 	root.add_child(confirm)
+	if action.get("id") in ["attack", "self", "step", "descend-shaft", "eat-floor"] and MapModel.in_bounds(target):
+		confirm.avoid_target(screen, target)
 	GamepadRouter.focus_dialog.call_deferred(confirm)
 
 
@@ -126,7 +173,7 @@ func _reveal_transfer_screen() -> void:
 
 func _show(dialog: Control) -> void:
 	if is_instance_valid(active) and not active.is_queued_for_deletion() and active != dialog:
-		if active.has_meta("keep_under_requests") and dialog.has_meta("request_dialog"):
+		if active.has_meta("keep_under_requests") and (dialog.has_meta("request_dialog") or dialog.has_meta("item_lore")):
 			_suspended = active
 			_suspended.visible = false
 			_reveal_pending = false
@@ -136,6 +183,9 @@ func _show(dialog: Control) -> void:
 				_suspended.queue_free()
 				_suspended = null
 	active = dialog
+	# Small map menus take over the controls. A and Escape now
+	# belong to the menu, even if the square underneath has an action.
+	screen.hud.action_bar.visible = not (dialog is ContextMenu or dialog is QuickItemMenu or dialog is MovementMenu)
 	root.add_child(dialog)
 	# A starting focus for keyboard and pad (dialogs that focus a field
 	# themselves keep it).
@@ -153,11 +203,13 @@ func _show(dialog: Control) -> void:
 ## never fight for attention.
 func _dim_feed(on: bool) -> void:
 	screen.hud.feed.dimmed = on
+	screen.hud.action_bar.set_tip_covered(on)
 
 
 func _on_dialog_closed(dialog: Control) -> void:
 	if active == dialog:
 		active = null
+		screen.hud.action_bar.show()
 		_dim_feed(false)
 		if dialog == _suspended:
 			_suspended = null
@@ -168,6 +220,12 @@ func _on_dialog_closed(dialog: Control) -> void:
 			active = _suspended
 			_suspended = null
 			_reveal_pending = true
+			if dialog.has_meta("item_lore"):
+				# Reading is local. NetHack can already be waiting for
+				# the next command when the player closes the entry.
+				_reveal_transfer_screen()
+				if active is InventoryScreen:
+					active.focus_lore.call_deferred()
 			return
 	if not _queued_windows.is_empty() and not owns_input():
 		_on_text_window.call_deferred(_queued_windows.pop_front())
@@ -193,6 +251,8 @@ func _on_request(request: Dictionary) -> void:
 	if _request_dialog_open() and active_request != request:
 		active.close()
 	active_request = request
+	if screen.input_router.try_aim_wand(request):
+		return
 	if kind == "yn" and screen.state.auto_confirm_save and str(request.get("query", "")).to_lower().contains("really save"):
 		screen.send_keys("y")
 		return
@@ -208,9 +268,12 @@ func _on_request(request: Dictionary) -> void:
 		return
 	if kind == "menu" and str(screen.state.magic_rows.get(str(request.get("menu_id", "")), {}).get("kind", "")) == "spell":
 		# NetHack's spell menus (Z, +, reordering): the spellbook screen.
+		var magic: Dictionary = screen.state.magic_rows[str(request.menu_id)]
+		if screen.input_router.try_quick_spell(request, magic):
+			return
 		var spells := SpellsScreen.new()
 		spells.set_meta("request_dialog", true)
-		spells.setup(screen, request, screen.state.magic_rows[str(request.get("menu_id", ""))])
+		spells.setup(screen, request, magic)
 		_show(spells)
 		return
 	if kind == "menu" and str(screen.state.magic_rows.get(str(request.get("menu_id", "")), {}).get("kind", "")) == "skill":
@@ -221,6 +284,8 @@ func _on_request(request: Dictionary) -> void:
 		_show(skills)
 		return
 	if kind == "command":
+		if active is InventoryScreen:
+			active.reading_lore = ""
 		screen.state.next_menu_title = ""
 		var count := screen.input_router.manual_count
 		if count >= 0:
@@ -263,6 +328,11 @@ func _on_request(request: Dictionary) -> void:
 			dialog.set_meta("request_dialog", true)
 			dialog.setup(screen, request)
 			_show(dialog)
+			var target := screen.state.cursor
+			if dialog._query.to_lower().begins_with("what do you want to call the ") and target in screen.state.wayfinding.pets:
+				var resolver := TileResolver.shared()
+				dialog.field.right_icon = resolver.texture(resolver.asset_for_cell(screen.state.map.cell(target), screen.state.character))
+				dialog.avoid_target(screen, target, UiTheme.TEAL)
 		"extcmd":
 			var dialog := CommandPalette.new()
 			dialog.set_meta("request_dialog", true)
@@ -296,22 +366,53 @@ func _on_request(request: Dictionary) -> void:
 				query = query.left(query.rfind("[")).strip_edges()
 			if query == "" or query.begins_with("Choose a direction"):
 				query = "Which direction?"
+			var verb := screen.input_router.direction_verb
 			var chips := [
-				["Up  <", "<", "Up  LB"], ["Here  .", ".", "Here  A"], ["Down  >", ">", "Down  RB"],
-			].filter(func(chip: Array) -> bool: return screen.state.offers_direction(raw, chip[1]))
+				["Ceiling  <", "<", "Ceiling  LB"], ["Here  .", ".", "Here  A"], ["Floor  >", ">", "Floor  RB"],
+			].filter(func(chip: Array) -> bool:
+				if chip[1] == "." and verb in ["Fire", "Throw"]:
+					return false
+				# At an ordinary door, opening at the hero, above, and
+				# below all mean loot. Only offer the same action once.
+				if offered == "" and verb in ["Open", "Close"] and chip[1] != ".":
+					if Terrain.classify(screen.state.map.cell(screen.state.map.hero)).kind != Terrain.Kind.DOOR_CLOSED:
+						return false
+				return screen.state.offers_direction(raw, chip[1]))
+			match screen.input_router.spent_magic():
+				"cast":
+					var title := "Spell committed"
+					if screen.state.cast_spell != "":
+						title += "  ·  " + screen.state.cast_spell
+					_show_banner(title + "  ·  Esc may hit you", chips, title + "  ·  Stick or D-pad to direct")
+					return
+				"zap":
+					chips.append(["Stop  Esc", char(27), "Stop  B"])
+					_show_banner("Charge used  ·  Aim the wand", chips, "Charge used  ·  Stick or D-pad to zap")
+					return
 			chips.append(["Cancel  Esc", char(27), "Cancel  B"])
 			if offered != "":
 				var valid := screen.input_router._direction_words(offered)
 				_show_banner("%s   ·   Choose %s." % [query.trim_suffix(":"), valid], chips)
 			else:
-				var question := query.trim_suffix(":") + "   ·   "
-				_show_banner(question + "Click on the map or use the arrow keys.", chips,
-					question + "Aim with the stick or D-pad.")
+				var question := query.trim_suffix(":")
+				var pad := (verb if verb != "" else question) + "  ·  Stick or D-pad"
+				var hint := question
+				if verb in ["Open", "Close"]:
+					hint = "Which door to %s?" % verb.to_lower()
+				elif verb != "":
+					hint = verb + "  ·  Click a target"
+				if verb == "Fire":
+					var ammo := ItemText.equipped(screen.state, 0x200)
+					if not ammo.is_empty():
+						var remaining := "%d left" % int(ammo.get("quantity", 1))
+						var shot := "Fire one" if screen.input_router.single_shot else "Fire"
+						hint = "%s  ·  %s  ·  Click a target" % [shot, remaining]
+						pad = "%s  ·  %s  ·  Stick or D-pad" % [shot, remaining]
+				_show_banner(hint, chips, pad)
 		"map_target":
 			if MapModel.in_bounds(pending_target):
 				var cell := pending_target
 				pending_target = Vector2i(-1, -1)
-				screen.state.note_target(cell)
 				screen.send_map_click(cell)
 			elif _getpos_purpose(request) == "travel":
 				# _ travel: the places the hero knows on this level, one click
@@ -328,10 +429,9 @@ func _on_request(request: Dictionary) -> void:
 						# Two fountains: say which ("Fountain, 8 east").
 						label += ", " + _bearing(cell - screen.state.map.hero)
 					chips.append([label, func() -> void: screen.send_map_click(cell)])
+				chips.append(["Travel  .", ".", "Travel  A"])
 				chips.append(["Cancel  Esc", char(27), "Cancel  B"])
-				var how := "Click a square." if places.is_empty() else "Click a square or choose a destination."
-				_show_banner("Travel where?  " + how, chips,
-					"Travel where?  Move the cursor with the stick and press A.")
+				_show_banner("Travel where?   Click a tile or use the arrows.", chips, "Travel where?   D-pad  Browse")
 			elif _getpos_purpose(request) == "terrain":
 				# #terrain: NetHack shows the level as remembered until a key;
 				# its own words say which view ("Showing known terrain and
@@ -340,9 +440,10 @@ func _on_request(request: Dictionary) -> void:
 				var view := str(said[-1].get("text", "")).trim_suffix("...") if not said.is_empty() else "Showing the terrain you remember"
 				_show_banner(view + ".", [["Return  Esc", char(27), "Return  B"]])
 			else:
-				_show_banner("Click a square or move the cursor with the arrows.",
+				var title := "Look" if _getpos_purpose(request) == "look" else "Choose a tile"
+				_show_banner(title + "   ·   Click a tile or use the arrows.",
 					[["Select  .", ".", "Select  A"], ["Cancel  Esc", char(27), "Cancel  B"]],
-					"Move the cursor with the stick.")
+					title + "   ·   Stick or D-pad")
 		"key":
 			_show_banner("Press any key to continue.", [["Continue", " "]], "Press A to continue.")
 
@@ -360,6 +461,13 @@ func _is_document(request: Dictionary) -> bool:
 
 func _on_text_window(window: Dictionary) -> void:
 	if screen.state.ending:
+		return
+	if active is InventoryScreen and active.reading_lore != "":
+		var lore := TextWindowDialog.new()
+		lore.set_meta("item_lore", true)
+		lore.setup(window, active.reading_lore)
+		active.reading_lore = ""
+		_show(lore)
 		return
 	if owns_input():
 		_queued_windows.append(window)
@@ -436,6 +544,15 @@ func _build_banner() -> void:
 func _fit_banner() -> void:
 	if banner.visible:
 		banner.offset_top = 30.0 if screen.danger and screen.danger.panel.visible else 16.0
+		var compact := screen.hud.banner_space() < 420
+		if compact != banner.get_meta("compact", false):
+			banner.set_meta("compact", compact)
+			UiTheme.frame(banner, 8 if compact else 12, 16)
+			banner_chips.add_theme_constant_override("h_separation", 4 if compact else 6)
+		for button: Button in banner_chips.get_children():
+			var size := 15 if compact and banner_chips.get_child_count() >= 4 else 17
+			if button.get_theme_font_size("font_size") != size:
+				button.add_theme_font_size_override("font_size", size)
 		screen.hud.place_banner(banner, 724.0)
 
 
@@ -450,6 +567,14 @@ func relabel_banner() -> void:
 		button.text = text if Motion.key_hints() else text.get_slice("  ", 0)
 	_fit_banner()
 	_fit_banner.call_deferred()
+
+
+func show_aim(row: Dictionary, on_target := false) -> void:
+	var wand := row.has("wand")
+	var title := "Zap  ·  Costs 1 charge" if wand else "%s  ·  %d Power" % [ItemText.sentence(str(row.name)), int(row.pwCost)]
+	_show_banner(title + ("  ·  Click a target to cast" if on_target else "  ·  Aim straight or diagonally"), [
+		["Ceiling  <", "<", "Ceiling  LB"], ["Self  .", ".", "Self  A"], ["Floor  >", ">", "Floor  RB"],
+		["Cancel  Esc", char(27), "Cancel  B"]], title + ("  ·  Stick or D-pad to zap" if wand else "  ·  Stick or D-pad to cast"))
 
 
 func _show_banner(text: String, chips: Array = [], pad_text := "") -> void:
@@ -482,6 +607,11 @@ func _answer_banner(answer: Variant, request: Dictionary) -> void:
 		return
 	if answer is Callable:
 		answer.call()
+	elif not screen.input_router.prepared_magic.is_empty():
+		if answer == char(27):
+			screen.input_router.cancel_target()
+		else:
+			screen.input_router.answer_direction(str(answer))
 	elif answer == char(27):
 		if screen.input_router.manual_count >= 0:
 			screen.input_router.finish_count(char(27))
@@ -500,6 +630,11 @@ const TRAVEL_PLACES := {25: "Up stairs", 26: "Down stairs", 27: "Up ladder", 28:
 	36: "Sink", 37: "Fountain", 65: "Magic portal"}
 
 
+func is_travel_target() -> bool:
+	var request := screen.state.request
+	return request.get("kind") == "map_target" and _getpos_purpose(request) == "travel"
+
+
 ## What NetHack's map target is for: the core's tag ("travel", "terrain"),
 ## or for an older core NetHack's own line just before it.
 func _getpos_purpose(request: Dictionary) -> String:
@@ -508,6 +643,8 @@ func _getpos_purpose(request: Dictionary) -> String:
 		return tagged
 	for m in screen.state.messages.recent(3):
 		var text := str(m.get("text", ""))
+		if text == "Pick a monster, object or location.":
+			return "look"
 		if text == "Where do you want to travel to?":
 			return "travel"
 		if text.begins_with("Showing ") and text.ends_with(" only..."):
@@ -763,7 +900,9 @@ func open_container(chosen: Dictionary = {}, from_menu := false) -> ContainerScr
 		open_natively(box)
 		return null
 	var view := ContainerScreen.new()
-	view.setup(screen, snapshot.get("container", box), snapshot, session_id)
+	# The container snapshot has its latest display name. Keep the glyph
+	# and appearance already known from the floor or inventory.
+	view.setup(screen, box.merged(snapshot.get("container", {}), true), snapshot, session_id)
 	screen.hud.pile_peek._hide()
 	_show(view)
 	return view
@@ -789,10 +928,25 @@ func open_ground(for_drop := false) -> void:
 	_show(view)
 
 
-func open_context_menu(cell: Vector2i, at: Vector2) -> void:
+func open_context_menu(cell: Vector2i, at: Vector2, box_only := false, focus_action := "") -> void:
 	var actions := CellActions.for_cell(screen.state, cell)
 	if actions.is_empty():
 		return
+	# Repeated passage clicks stop at a boulder. Keep the accent,
+	# first choice and Enter on inspection until a push is chosen.
+	if focus_action == "look":
+		for action in actions:
+			action.primary = action.id == "look"
 	var menu := ContextMenu.new()
-	menu.setup(screen, cell, actions, at)
+	menu.setup(screen, cell, actions, screen.world.screen_of_cell(cell) if GamepadRouter.active else at, box_only)
+	# A named L3 shortcut opens the same full menu, with its choice ready.
+	# Keep the safe default when a risky action would skip confirmation.
+	if focus_action != "":
+		for action in actions:
+			if action.id != focus_action or (action.has("danger") and not Motion.confirm_dangerous()):
+				continue
+			for button in menu._buttons:
+				if button.get_meta("action") == focus_action and not button.disabled:
+					menu.set_meta("safe_focus", button)
+					break
 	_show(menu)

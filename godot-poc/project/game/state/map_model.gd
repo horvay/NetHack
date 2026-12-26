@@ -17,6 +17,9 @@ var cleared := false
 var cells: Array = []
 ## Seen objects per cell index from shim_ground_pile_snapshot (top first).
 var piles: Dictionary = {}
+## A box the player saw before a creature stepped on it. A background
+## action alone is insufficient to show an object the hero never saw.
+var covered_boxes: Dictionary[Vector2i, Dictionary] = {}
 var vision := PackedByteArray()
 var vision_revision := 0
 var hero := Vector2i(-1, -1)
@@ -44,6 +47,7 @@ func reset() -> void:
 	vision.resize(WIDTH * HEIGHT)
 	vision.fill(0)
 	piles.clear()
+	covered_boxes.clear()
 	dirty.clear()
 	cleared = true
 
@@ -66,6 +70,12 @@ func cell(pos: Vector2i) -> Dictionary:
 func set_cell(pos: Vector2i, event: Dictionary) -> void:
 	if not in_bounds(pos):
 		return
+	if event.get("actorId", "") not in ["", "hero"] and "container" in event.get("backgroundActionAffordances", []):
+		var prior := cell(pos)
+		if prior.get("semanticKind") == "object" and prior.get("semanticName") in ["chest", "large box"] and prior.get("semanticKnown", false):
+			covered_boxes[pos] = prior
+	else:
+		covered_boxes.erase(pos)
 	cells[index_of(pos)] = event
 	dirty[index_of(pos)] = true
 	# A reprinted cell without the authoritative flag has no known pile.

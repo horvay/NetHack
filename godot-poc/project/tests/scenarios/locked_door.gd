@@ -25,6 +25,18 @@ func run() -> void:
 	expect(labels.any(func(t: String) -> bool: return t.begins_with("Unlock with")), "the bar offers Unlock with the lock pick")
 	expect(labels.any(func(t: String) -> bool: return t.begins_with("Kick it open")), "and Kick it open")
 	await screenshot("locked-door-actions")
+	var turn := game.state.status.turn()
+	await click_cell(door)
+	await get_tree().create_timer(0.2).timeout
+	var menu := game.dialogs.active as ContextMenu
+	if not expect(menu != null, "a known lock offers choices on click"):
+		return
+	var ids := menu._buttons.map(func(b: Button) -> String: return str(b.get_meta("action")))
+	expect(ids.has("unlock") and ids.has("kick") and not ids.has("open"), "no redundant Open at the known lock")
+	expect(game.state.status.turn() == turn, "offering a kick never spends a turn")
+	await screenshot("known-lock")
+	await press(KEY_ESCAPE)
+	await get_tree().create_timer(0.2).timeout
 
 	await _pad(JOY_BUTTON_Y)
 	await get_tree().create_timer(0.3).timeout
@@ -40,7 +52,6 @@ func run() -> void:
 	await get_tree().create_timer(0.2).timeout
 
 	settings.contextual_prompts = "off"
-	game.hud.action_bar.lock_actions.clear()
 	await _bump()
 	expect(not _bar_labels().any(func(t: String) -> bool: return t.begins_with("Unlock with") or t.begins_with("Kick it open")), "Off: no lock suggestions")
 	settings.contextual_prompts = "essential"
@@ -68,6 +79,10 @@ func run() -> void:
 		note("kick: %s" % kicked.get("text", ""))
 		expect(not kicked.is_empty(), "A on the palette entry kicked the door")
 		await wait_for_command_prompt()
+	# A successful kick leaves nothing to unlock. Start at an intact
+	# door before exercising the pick in that case.
+	if Terrain.classify(game.state.map.cell(door)).kind != Terrain.Kind.DOOR_CLOSED:
+		await _new_door()
 	if not _bar_labels().any(func(t: String) -> bool: return t.begins_with("Unlock with")):
 		await _bump()
 
@@ -118,7 +133,37 @@ func run() -> void:
 	away.position = Vector2(960, 700)
 	away.global_position = away.position
 	Input.parse_input_event(away)
+
+	settings.contextual_prompts = "full"
+	await _new_door()
+	await _bump()
+	# Staying by this door does not freeze the inventory or its letters.
+	var tool := CellActions._unlock_tool(game.state)
+	var icon := ItemText.icon(tool.item, game.state)
+	expect(game.hud.action_bar._context_box.get_child(0).icon == icon, "a lock pick has its own icon")
+	mark()
+	game.send_keys("d" + tool.letter)
+	await wait_for_command_prompt()
+	await get_tree().create_timer(0.2).timeout
+	await screenshot("pick-dropped")
+	expect(_unlock_action().is_empty() and _bar_labels().has("Kick it open"), "dropping the pick leaves only the kick for this lock")
+	mark()
+	game.send_keys(",")
+	await wait_for_command_prompt()
+	await get_tree().create_timer(0.2).timeout
+	await screenshot("pick-returned")
+	expect(not _unlock_action().is_empty() and game.hud.action_bar._context_box.get_child(0).icon == icon, "picking up the tool restores the choice")
 	settings.contextual_prompts = saved_level
+
+
+func _new_door() -> void:
+	session.stop_game()
+	await wait_for_game_end()
+	if app.has_node("EndScreen"):
+		app.get_node("EndScreen").queue_free()
+	await start_fixture("Brunhild-Val-Hum-Fem-Law", "door/locked-door-corridor")
+	await press(KEY_ESCAPE)
+	await settle_camera()
 
 
 func _bump() -> void:

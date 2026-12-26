@@ -32,3 +32,40 @@ func run() -> void:
 		await get_tree().process_frame
 	expect(game.state.map.hero == stairs, "the chip travels back to the stairs (%s)" % game.state.map.hero)
 	await screenshot("back-on-stairs")
+
+	# The cursor and destination buttons work in the same picker.
+	var before := game.state.status.turn()
+	mark()
+	await type_text("_")
+	await wait_for_event(func(e: Dictionary) -> bool: return e.get("getposPurpose") == "travel", "Travel reopens")
+	await press(KEY_RIGHT)
+	await get_tree().create_timer(0.25).timeout
+	var target := game.state.cursor
+	var commit := game.dialogs.banner_chips.get_children().filter(func(c: Button) -> bool: return c.text == "Travel  .")
+	if not expect(commit.size() == 1 and target == stairs + Vector2i.RIGHT, "one arrow selects the neighboring tile"):
+		return
+	expect(target in game.state.wayfinding.pets and game.hud.minimap._title.text == "Pet in the way", "the dog occupies the requested tile")
+	expect(game.dialogs.banner_label.text.contains("dog"), "the active cursor names the pet")
+	await screenshot("pet-in-way")
+	expect(game.state.status.turn() == before, "the cursor moves for free")
+	mark()
+	await click_control(commit[0])
+	await wait_for_command_prompt()
+	await settle_camera()
+	expect(game.state.map.hero == stairs and game.state.status.turn() == before + 1, "NetHack stops at the dog and spends a turn")
+	await screenshot("pardon")
+	mark()
+	await type_text("_")
+	await wait_for_event(func(e: Dictionary) -> bool: return e.get("getposPurpose") == "travel", "try the same tile after the dog moves")
+	if game.state.cursor == stairs:
+		await press(KEY_RIGHT)
+	await get_tree().create_timer(0.25).timeout
+	expect(game.state.cursor == target and game.hud.minimap._preview == [target], "the path is now clear")
+	await screenshot("clear")
+	commit = game.dialogs.banner_chips.get_children().filter(func(c: Button) -> bool: return c.text == "Travel  .")
+	mark()
+	await click_control(commit[0])
+	await wait_for_command_prompt()
+	await settle_camera()
+	expect(game.state.map.hero == target and game.state.status.turn() == before + 2, "Travel reaches the clear tile")
+	await screenshot("arrived")

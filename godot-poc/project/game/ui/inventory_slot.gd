@@ -6,6 +6,11 @@ extends Button
 
 signal activated(slot: InventorySlot)
 var named_card := false
+var selector_available := true:
+	set(value):
+		if selector_available != value:
+			selector_available = value
+			queue_redraw()
 
 const SIZE := 92.0
 
@@ -51,7 +56,16 @@ func show_name() -> void:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(label)
 	if ItemText.equip_place(item).is_empty():
-		var sub := UiTheme.caption(ItemText.sentence(str(item.get("publicClass", ""))), UiTheme.INK_FAINT, 14)
+		var caption := ItemText.sentence(str(item.get("publicClass", "")))
+		var owed := ItemText.unpaid(item)
+		if owed:
+			var price := ItemText.price(item)
+			caption = "Unpaid · %d gold" % price if price > 0 else "Unpaid"
+		var sub := UiTheme.caption(caption, UiTheme.WARN if owed else UiTheme.INK_FAINT, 14)
+		if owed:
+			sub.resized.connect(func() -> void:
+				sub.text = "Unpaid" if sub.get_theme_font("font").get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x > sub.size.x - 4 else caption)
+		sub.clip_text = true
 		sub.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 		sub.offset_top = -24
 		sub.offset_bottom = -4
@@ -87,9 +101,9 @@ func _draw() -> void:
 		"cursed":
 			fill = fill.lerp(ItemText.CURSED, 0.12)
 	style.bg_color = fill
-	style.border_color = UiTheme.GOLD if is_selected or has_focus() else frame
+	style.border_color = UiTheme.GOLD if is_selected else frame
 	style.set_border_width_all(2 if is_selected or ItemText.beatitude(item) in ["blessed", "cursed"] else 1)
-	if swap_target:
+	if swap_target or has_focus():
 		style.border_color = UiTheme.TEAL
 		style.set_border_width_all(3)
 	style.set_corner_radius_all(8)
@@ -104,14 +118,14 @@ func _draw() -> void:
 		var lift := 29.0 if named_card else (8.0 if not ItemText.equip_place(item).is_empty() else 0.0)
 		draw_texture_rect(icon, Rect2((size - Vector2(icon_size, icon_size)) / 2.0 - Vector2(0, lift), Vector2(icon_size, icon_size)), false)
 	var font := UiTheme.bold_font()
-	var letter := char(int(item.get("selector", 0)))
+	var letter := char(int(item.get("selector", 0))) if selector_available else ""
 	draw_string_outline(font, Vector2(7, 19), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 4, Color(0, 0, 0, 0.9))
 	draw_string(font, Vector2(7, 19), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, UiTheme.GOLD.lightened(0.15))
 	# Blessed / uncursed / cursed, when known: a chip beside the letter.
 	var buc := ItemText.beatitude(item)
 	if buc != "":
 		var chip_color: Color = ItemText.BLESSED if buc == "blessed" else (ItemText.CURSED if buc == "cursed" else Color("8a8f99"))
-		var chip := Rect2(Vector2(22, 7), Vector2(15, 15))
+		var chip := Rect2(Vector2(22 if selector_available else 7, 7), Vector2(15, 15))
 		var chip_style := StyleBoxFlat.new()
 		chip_style.bg_color = Color(chip_color, 0.9)
 		chip_style.set_corner_radius_all(4)

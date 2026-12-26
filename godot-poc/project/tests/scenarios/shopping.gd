@@ -22,8 +22,25 @@ func run() -> void:
 	if not expect(pay != null, "the action bar offers to pay the shopkeeper"):
 		await screenshot("no-pay-button")
 		return
-	expect(pay.text.contains("zm"), "the pay action shows the bill (%s)" % pay.text)
+	expect(pay.text.contains("gold"), "the pay action shows the bill (%s)" % pay.text)
 	await screenshot("in-the-shop")
+	var quote := false
+	for tile in game.state.map.cells:
+		if tile == null or ItemText.price(tile) == 0:
+			continue
+		var cell := Vector2i(tile.x, tile.y)
+		if not game.state.map.is_visible(cell) or str(tile.get("semanticKind", "")) != "object":
+			continue
+		var info := CellDescriber.describe(game.state, cell)
+		var quote_text := "%d gold" % ItemText.price(tile)
+		if ItemText.display_name(tile).get_slice(" ", 0).is_valid_int():
+			quote_text += " total"
+		if info.lines.has(quote_text):
+			quote = true
+			await hover_cell(cell)
+			await screenshot("price-on-map")
+			break
+	expect(quote, "a price that NetHack disclosed on the floor uses the same unit as the HUD")
 
 	await click_control(pay)
 	var question := await _wait_dialog(QuestionDialog) as QuestionDialog
@@ -42,7 +59,10 @@ func run() -> void:
 		if str(row.item.get("text", "")).contains("food ration"):
 			food_row = row
 	expect(bill._summary.text.begins_with("Paying 0 of"), "the bill starts with nothing chosen (%s)" % bill._summary.text)
+	expect(bill._confirm_button.disabled and not food_row.selected, "focus alone cannot pay the bill")
+	await screenshot("before-choosing")
 	await click_control(food_row)
+	expect(not bill._confirm_button.disabled and bill._confirm_button.text == "Pay %d gold  Enter" % ItemText.price(food_row.item) and food_row.selected, "the button reflects exactly the chosen price")
 	expect(not bill._summary.text.begins_with("Paying 0 "), "choosing the ration updates the total (%s)" % bill._summary.text)
 	await screenshot("bill")
 	await click_control(_button_in(bill, "Pay"))

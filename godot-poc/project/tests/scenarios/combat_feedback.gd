@@ -6,6 +6,9 @@ extends Scenario
 
 const MAX_ROUNDS := 160
 
+var _toward := Vector2.ZERO
+var _swings := 0
+
 
 func run() -> void:
 	await start_game("Brunhild-Val-Hum-Fem-Law", "2718")
@@ -19,7 +22,7 @@ func run() -> void:
 			break
 	var fought := false
 	var killed := false
-	var shots := 0
+	RenderingServer.frame_pre_draw.connect(_capture_swing)
 	for round in MAX_ROUNDS:
 		await _clear_prompts()
 		var foe := _nearest_hostile()
@@ -29,10 +32,10 @@ func run() -> void:
 		var delta := foe - game.state.map.hero
 		if absi(delta.x) <= 1 and absi(delta.y) <= 1:
 			fought = true
+			_toward = Vector2(delta).normalized()
 			await _do("F" + game.state.direction_key(delta))
-			if shots < 2:
-				await screenshot("fight-%d" % shots, 0.25)
-				shots += 1
+			await get_tree().create_timer(0.23).timeout
+			_toward = Vector2.ZERO
 			# Whoever lands the last blow (the pet often does): NetHack also
 			# reads the wall clock (moon phase, night), so a seed can play
 			# out differently at another hour.
@@ -44,7 +47,10 @@ func run() -> void:
 			await click_cell(foe)
 			await wait_for_command_prompt(10.0)
 	note("fought=%s killed=%s turn=%d hp=%d/%d" % [fought, killed, game.state.status.turn(), game.state.status.hp(), game.state.status.hp_max()])
+	RenderingServer.frame_pre_draw.disconnect(_capture_swing)
 	expect(fought, "met a hostile creature and fought it")
+	if DisplayServer.get_name() != "headless":
+		expect(_swings > 0, "the hero visibly lunged toward the foe")
 	var audio := game.get_node("AudioDirector") as AudioDirector
 	note("sounds played: %s" % audio.played)
 	expect(int(audio.played.get("step", 0)) > 0, "footsteps played")
@@ -52,6 +58,20 @@ func run() -> void:
 	if killed:
 		await screenshot("victory")
 	expect(killed, "the foe the Valkyrie fought was killed")
+
+
+## Take the frame while the sprite is reaching toward the enemy.
+## Waiting for the next command can outlast the entire 0.19s lunge.
+func _capture_swing() -> void:
+	if _toward == Vector2.ZERO or _swings >= 2:
+		return
+	var sprite: Sprite2D = game.world.actors.actors.hero.sprite
+	var reach := (sprite.position - Vector2(0, -2)).dot(_toward)
+	if sprite.has_meta("lunging") and reach >= 3.0:
+		note("swing %.1f pixels toward %s" % [reach, _toward])
+		_toward = Vector2.ZERO
+		_swings += 1
+		await screenshot("fight-%d" % _swings, 0.0)
 
 
 func _do(keys: String) -> void:

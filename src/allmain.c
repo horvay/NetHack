@@ -927,7 +927,7 @@ struct electron_test_object_spec {
     int equip_state;
     boolean locked_present, locked;
     boolean lock_known_present, lock_known;
-    boolean trap_present, trapped;
+    boolean trap_present, trapped, trap_known_present, trap_known;
     boolean corpse_monster_present;
     int corpse_monster_id;
     boolean contents_present;
@@ -1486,6 +1486,7 @@ electron_test_terrain_type_from_string(const char *type_id, int *door_mask, int 
     if (!strcmp(type_id, "door-none") || !strcmp(type_id, "doorway")) { *door_mask = D_NODOOR; return DOOR; }
     if (!strcmp(type_id, "door-open")) { *door_mask = D_ISOPEN; return DOOR; }
     if (!strcmp(type_id, "door-closed")) { *door_mask = D_CLOSED; return DOOR; }
+    if (!strcmp(type_id, "door-secret")) return SDOOR;
     /* NetHack marks a locked door D_LOCKED alone (D_CLOSED means "closed, unlocked"). */
     if (!strcmp(type_id, "door-locked")) { *door_mask = D_LOCKED; return DOOR; }
     if (!strcmp(type_id, "stairs-up")) return STAIRS;
@@ -1499,6 +1500,8 @@ electron_test_terrain_type_from_string(const char *type_id, int *door_mask, int 
     if (!strcmp(type_id, "lava")) return LAVAPOOL;
     if (!strcmp(type_id, "ice")) return ICE;
     if (!strcmp(type_id, "altar")) return ALTAR;
+    if (!strcmp(type_id, "trap-hole")) { *trap = HOLE; return ROOM; }
+    if (!strcmp(type_id, "trap-door")) { *trap = TRAPDOOR; return ROOM; }
     if (!strcmp(type_id, "trap-pit")) { *trap = PIT; return ROOM; }
     if (!strcmp(type_id, "trap-bear")) { *trap = BEAR_TRAP; return ROOM; }
     if (!strcmp(type_id, "trap-web")) { *trap = WEB; return ROOM; }
@@ -1777,6 +1780,10 @@ electron_test_parse_object_spec(const char **pp,
             }
             free(trap);
             spec->trap_present = TRUE;
+        } else if (!strcmp(key, "trapKnown")) {
+            electron_json_require_unique(&seen, 0x100000U, scenario->id, key);
+            spec->trap_known_present = TRUE;
+            spec->trap_known = electron_json_parse_bool(pp, scenario->id);
         } else if (!strcmp(key, "contents")) {
             electron_json_require_unique(&seen, 0x040U, scenario->id, key);
             spec->contents_present = TRUE;
@@ -1823,9 +1830,11 @@ electron_test_parse_object_spec(const char **pp,
         if (!spec->locked_present || !spec->trap_present || !spec->contents_present)
             electron_json_fail(scenario->id,
                                "container object is missing required fields");
-    } else if (spec->locked_present || spec->lock_known_present || spec->trap_present || spec->contents_present) {
+    } else if (spec->locked_present || spec->lock_known_present
+               || spec->trap_present || spec->trap_known_present
+               || spec->contents_present) {
         electron_json_fail(scenario->id,
-                           "locked/lockKnown/trap/contents require a container object");
+                           "lock, trap and contents fields require a container object");
     } else {
         int prior;
         if (spec->called_name_present && !OBJ_DESCR(objects[spec->type_id]))
@@ -2525,7 +2534,7 @@ electron_test_parse_map(const char **pp,
                 {
                     size_t k;
                     for (k = 0; k < len; ++k) {
-                        if (!strchr(".#|-+/< >^~L@", row[k]))
+                        if (!strchr(".#:|-+/< >^~L@", row[k]))
                             electron_json_fail(scenario->id,
                                                "unsupported map terrain symbol");
                     }
@@ -3088,7 +3097,7 @@ electron_test_planned_accessible(const struct electron_test_scenario_v1 *scenari
             door_mask = 0;
             switch (ch) {
             case '.': case '@': typ = ROOM; break;
-            case '#': typ = CORR; break;
+            case '#': case ':': typ = CORR; break;
             case '|': typ = VWALL; break;
             case '-': typ = HWALL; break;
             case '+': typ = DOOR; door_mask = D_CLOSED; break;
@@ -3528,9 +3537,13 @@ electron_test_apply_terrain(const struct electron_test_scenario_v1 *scenario)
                 int door_mask = 0, trap = NO_TRAP, typ = ROOM;
                 char ch = scenario->map.rows[i][j];
                 coordxy x = ox + j, y = oy + i;
+                /* A staged map owns its rectangle. Random objects from
+                   startup can otherwise appear embedded in the new walls.
+                   The fixture's own piles are installed after terrain. */
+                delallobj(x, y);
                 switch (ch) {
                 case '.': typ = ROOM; break;
-                case '#': typ = CORR; break;
+                case '#': case ':': typ = CORR; break;
                 case '|': typ = VWALL; break;
                 case '-': typ = HWALL; break;
                 case '+': typ = DOOR; door_mask = D_CLOSED; break;
@@ -3549,6 +3562,9 @@ electron_test_apply_terrain(const struct electron_test_scenario_v1 *scenario)
                 electron_test_apply_terrain_tile(scenario->id, x, y, typ,
                                                  door_mask, trap,
                                                  ch == '>' ? 1 : (ch == '<' ? 0 : -1));
+                /* Dark passage. Only native vision can show the next bend. */
+                if (ch == ':')
+                    levl[x][y].lit = levl[x][y].waslit = 0;
                 if (typ == DOOR) {
                     levl[x][y].horizontal = (j > 0 && scenario->map.rows[i][j - 1] == '-')
                         || (j + 1 < scenario->map.col_count && scenario->map.rows[i][j + 1] == '-');
@@ -3563,7 +3579,7 @@ electron_test_apply_terrain(const struct electron_test_scenario_v1 *scenario)
         electron_test_apply_terrain_tile(scenario->id, x, y,
             scenario->terrain[i].typ, scenario->terrain[i].door_mask,
             scenario->terrain[i].trap, scenario->terrain[i].stair_down);
-        if (scenario->terrain[i].typ == DOOR) {
+        if (scenario->terrain[i].typ == DOOR || scenario->terrain[i].typ == SDOOR) {
             levl[x][y].horizontal = (isok(x - 1, y) && levl[x - 1][y].typ == HWALL)
                 || (isok(x + 1, y) && levl[x + 1][y].typ == HWALL);
             newsym(x, y);
@@ -3600,14 +3616,18 @@ electron_test_apply_monsters(const struct electron_test_scenario_v1 *scenario)
             || (x == u.ux && y == u.uy) || MON_AT(x, y))
             electron_test_fixture_fail(scenario->id,
                                        "monster location is not safe");
+        /* Part of the starting position. Rebuilding vision for the
+         * staged room below determines which creatures can be seen. */
         mtmp = makemon(&mons[scenario->monsters[i].monster_id], x, y,
-                       MM_NOGRP | MM_NOCOUNTBIRTH);
+                       MM_NOGRP | MM_NOCOUNTBIRTH | MM_NOMSG);
         if (!mtmp)
             electron_test_fixture_fail(scenario->id,
                                        "failed to create scenario monster");
         if (scenario->monsters[i].attitude == 2) {
-            mtmp->mtame = 10;
-            mtmp->mpeaceful = 1;
+            /* A tame glyph alone would leave dog_move() with no pet
+             * data. Initialize a real follower, as for a starting pet. */
+            newedog(mtmp);
+            initedog(mtmp, TRUE);
         } else if (scenario->monsters[i].attitude == 1) {
             mtmp->mpeaceful = 1;
             mtmp->mtame = 0;
@@ -3737,7 +3757,11 @@ electron_test_make_object(const struct electron_test_scenario_v1 *scenario,
         obj->otrapped = spec->trapped ? 1 : 0;
         obj->cknown = 1;
         obj->lknown = spec->lock_known_present ? (spec->lock_known ? 1 : 0) : 1;
-        obj->tknown = spec->trap_present ? 1 : 0;
+        /* untrap treats tknown as a reason to ask about disarming.
+           Allow a hidden trap and never mark an empty box as trapped. */
+        obj->tknown = (spec->trapped
+                       && (!spec->trap_known_present || spec->trap_known))
+                          ? 1 : 0;
         for (i = 0; i < spec->content_count; ++i) {
             struct obj *content = electron_test_make_object(scenario,
                 spec->first_content + i, 0, 0, FALSE);
@@ -4058,6 +4082,22 @@ maybe_setup_electron_json_test_scenario(void)
         electron_test_apply_inventory(&scenario);
     electron_test_apply_hero_state(&scenario);
     electron_test_apply_event_results(&scenario);
+    if (scenario.map.present) {
+        coordxy x, y;
+
+        /* Startup has already drawn a different room at this spot.
+           Rebuild vision and memory from the staged map alone. */
+        vision_recalc(2);
+        for (x = 1; x < COLNO; ++x)
+            for (y = 0; y < ROWNO; ++y) {
+                levl[x][y].seenv = 0;
+                levl[x][y].waslit = 0;
+                levl[x][y].glyph = GLYPH_UNEXPLORED;
+                svl.lastseentyp[x][y] = 0;
+            }
+        vision_reset();
+        docrt_flags(docrtMapOnly);
+    }
     newsym_force(u.ux, u.uy);
     disp.botlx = TRUE;
     electron_test_build_expected_facts(&scenario, facts, sizeof facts);

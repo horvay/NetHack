@@ -103,8 +103,19 @@ func run() -> void:
 		app.get_node("EndScreen").queue_free()
 	await start_fixture("Brunhild-Val-Hum-Fem-Law", "container/locked-chest-unlock-open-context-on-hero")
 	await press(KEY_ESCAPE)
-	var open_locked: Button = await _context_button("Open container")
-	if expect(open_locked != null, "a locked chest still offers Open container"):
+	var lock_button: Button = await _context_button("Locked chest")
+	if not expect(lock_button != null, "a known lock has its own button"):
+		return
+	await click_control(lock_button)
+	var choice := game.dialogs.active as ContextMenu
+	if not expect(choice != null, "see the lock choices without spending a turn"):
+		return
+	await screenshot("known-lock")
+	var open_locked: Button
+	for button in choice._buttons:
+		if button.get_meta("action") == "loot":
+			open_locked = button
+	if expect(open_locked != null, "the player can still try opening a known locked chest"):
 		mark()
 		# The fallback types "#loot\n" itself: NetHack's extended-command
 		# prompt must not flash the command palette up.

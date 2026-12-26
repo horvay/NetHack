@@ -1,0 +1,33 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "door/junction",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 6,
+    "lit": false,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -4, "dy": -4 },
+      "rows": [
+        "    #    ",
+        "    #    ",
+        "    #    ",
+        "----#    ",
+        "|..|#####",
+        "|..+#    ",
+        "|..|#    ",
+        "----#    ",
+        "    #    "
+      ]
+    },
+    "terrain": [
+      { "at": { "dx": -1, "dy": 1 }, "type": "door-locked" }
+    ]
+  },
+  "ground": [],
+  "monsters": [],
+  "inventory": [],
+  "expectedPublicFacts": { "mapAffordances": ["door.closed"] }
+}

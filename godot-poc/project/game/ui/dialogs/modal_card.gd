@@ -16,6 +16,7 @@ var card_width := 560.0
 var dim_alpha := 0.45
 var _closing := false
 var _appear: Tween
+var _target_projection := Transform2D.IDENTITY
 
 
 func _init() -> void:
@@ -93,6 +94,45 @@ func scroll_body(content: Control, preferred: float, reserved := 210.0) -> Scrol
 	scroll.add_child(content)
 	body.add_child(scroll)
 	return scroll
+
+
+## Keep the chosen creature in sight while naming a pet or deciding
+## whether to attack. A large on-screen keyboard may need the whole view.
+func avoid_target(screen: GameScreen, target: Vector2i, color := UiTheme.WARN) -> void:
+	# The target can be one of several identical creatures in the lane.
+	dim.draw.connect(func() -> void:
+		var size_on_map := screen.world.camera.zoom * WorldView.TILE
+		var rect := Rect2(screen.world.screen_of_cell(target) - size_on_map * 0.5, size_on_map)
+		dim.draw_rect(rect.grow(-2), Color("11131ccc"), false, 5.0)
+		dim.draw_rect(rect.grow(-2), color, false, 2.5))
+	dim.queue_redraw()
+	# The title initially wraps at width zero. Measure once the
+	# container has laid out the card, and again if its height changes.
+	var place := _place_by_target.bind(screen, target)
+	card.resized.connect(place)
+	get_tree().process_frame.connect(_track_target.bind(screen, target))
+	place.call_deferred()
+
+
+func _track_target(screen: GameScreen, target: Vector2i) -> void:
+	if is_inside_tree() and not is_queued_for_deletion() and screen.world.get_canvas_transform() != _target_projection:
+		_place_by_target(screen, target)
+
+
+func _place_by_target(screen: GameScreen, target: Vector2i) -> void:
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
+	_target_projection = screen.world.get_canvas_transform()
+	dim.queue_redraw()
+	var hero := screen.world.screen_of_cell(screen.state.map.hero)
+	var other := screen.world.screen_of_cell(target)
+	var gap := 16.0 * screen.world.camera.zoom.y + 12
+	var above := minf(hero.y, other.y) - gap
+	var below := maxf(hero.y, other.y) + gap
+	var height := get_viewport_rect().size.y
+	var fits := card.size.y + 12 <= maxf(above, height - below)
+	center.offset_bottom = above - height if fits and above > height - below else 0.0
+	center.offset_top = below if fits and above <= height - below else 0.0
 
 
 func set_title(text: String, subtitle := "") -> void:

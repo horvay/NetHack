@@ -1,0 +1,34 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "map/hidden-exit-offset",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 10,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -5, "dy": -3 },
+      "rows": [
+        "-------------   ",
+        "|...........|---",
+        "|...........|..|",
+        "|....<......|.>|",
+        "|...........|..|",
+        "|...........|---",
+        "|...........|   ",
+        "-------------   "
+      ]
+    },
+    "terrain": [
+      { "at": { "dx": 7, "dy": 1 }, "type": "door-secret" }
+    ]
+  },
+  "ground": [],
+  "monsters": [],
+  "inventory": [],
+  "expectedPublicFacts": {
+    "mapAffordances": ["up stairs", "unbroken east wall"]
+  }
+}

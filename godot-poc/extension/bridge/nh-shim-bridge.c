@@ -1031,10 +1031,40 @@ static int bridge_extended_events(void) {
     return enabled;
 }
 
+/* Giving a pet a new name doesn't change its glyph. Refresh the names
+ * with each command, keyed exactly as on the map. Don't identify unseen,
+ * detected-only, disguised or hallucinated creatures. */
+static void emit_visible_pet_names(void) {
+    struct monst *pet;
+    boolean started = FALSE;
+
+    if (Blind || Hallucination)
+        return;
+    for (pet = fmon; pet; pet = pet->nmon) {
+        if (DEADMONSTER(pet) || !pet->mtame || !has_mgivenname(pet)
+            || !*MGIVENNAME(pet) || !isok(pet->mx, pet->my)
+            || !cansee(pet->mx, pet->my) || !canseemon(pet)
+            || !glyph_is_pet(glyph_at(pet->mx, pet->my)))
+            continue;
+        if (!started)
+            fputs(",\"visiblePetNames\":{", stdout);
+        fprintf(stdout, "%s\"monster-%u\":\"", started ? "," : "", pet->m_id);
+        json_escape(stdout, MGIVENNAME(pet));
+        fputs("\"", stdout);
+        started = TRUE;
+    }
+    if (started)
+        fputs("}", stdout);
+}
+
+/* The client drops its visibility grid when NetHack clears the map,
+ * including redraws on the same level (e.g. revealing a dart trap). */
+static int resend_vision;
+
 /* One digit per map cell, row-major over ROWNO x COLNO: bit 0 = the hero can
  * see the cell now, bit 1 = the cell is lit (reported only for cells the hero
  * sees or has seen, so unexplored lighting is never revealed).  Sent only
- * when it changes. */
+ * when it changes or the map has been cleared. */
 static void emit_vision_event(void) {
     static char last_cells[ROWNO * COLNO + 1];
     static int last_depth = -9999;
@@ -1074,7 +1104,9 @@ static void emit_vision_event(void) {
         else if (rtype == COURT) room = "throne";
         if (*room) break;
     }
-    if (current_depth == last_depth && place == last_place && room == last_room && !strcmp(cells, last_cells)) return;
+    if (!resend_vision && current_depth == last_depth && place == last_place
+        && room == last_room && !strcmp(cells, last_cells)) return;
+    resend_vision = 0;
     memcpy(last_cells, cells, sizeof cells);
     last_depth = current_depth;
     last_place = place;
@@ -2687,6 +2719,74 @@ static const char *public_monster_size_label(const struct permonst *ptr) {
     }
 }
 
+static void emit_creature_status(struct monst *mtmp) {
+    char trapbuf[BUFSZ];
+    int status_count = 0;
+
+    fputc('[', stdout);
+#define CREATURE_STATUS(token) do { \
+        if (status_count++) fputc(',', stdout); \
+        fputc('"', stdout); \
+        fputs(token, stdout); \
+        fputc('"', stdout); \
+    } while (0)
+    if (u.ustuck == mtmp) {
+        if (u.uswallow || iflags.save_uswallow)
+            CREATURE_STATUS(digests(mtmp->data) ? "swallowing you" : "engulfing you");
+        else if (Upolyd && sticks(gy.youmonst.data))
+            CREATURE_STATUS("being held");
+        else
+            CREATURE_STATUS("holding you");
+    }
+    if (mtmp->mfrozen)
+        CREATURE_STATUS("can't move");
+    else if (mtmp->msleeping)
+        CREATURE_STATUS("asleep");
+    else if ((mtmp->mstrategy & STRAT_WAITMASK) != 0)
+        CREATURE_STATUS("meditating");
+    if (mtmp->mleashed)
+        CREATURE_STATUS("leashed to you");
+    if (mtmp->mtrapped && cansee(mtmp->mx, mtmp->my)) {
+        struct trap *t = t_at(mtmp->mx, mtmp->my);
+        int tt = t ? t->ttyp : NO_TRAP;
+        if (tt == BEAR_TRAP || is_pit(tt) || tt == WEB) {
+            Snprintf(trapbuf, sizeof trapbuf, "trapped in %s",
+                     an(trapname(tt, FALSE)));
+            if (status_count++) fputc(',', stdout);
+            fputc('"', stdout);
+            json_escape(stdout, trapbuf);
+            fputc('"', stdout);
+        }
+    }
+#undef CREATURE_STATUS
+    fputc(']', stdout);
+}
+
+/* A stationary creature can wake up or escape a trap without a glyph
+ * change. At the next command, refresh only the same farlook labels
+ * for recognizable creatures currently visible on the map. */
+static void emit_visible_creature_status(void) {
+    struct monst *mon;
+    boolean started = FALSE;
+
+    if (Blind || Hallucination || u.uswallow)
+        return;
+    for (mon = fmon; mon; mon = mon->nmon) {
+        if (DEADMONSTER(mon) || M_AP_TYPE(mon) != M_AP_NOTHING
+            || !isok(mon->mx, mon->my) || !cansee(mon->mx, mon->my)
+            || !canseemon(mon) || !glyph_is_monster(glyph_at(mon->mx, mon->my))
+            || m_at(mon->mx, mon->my) != mon)
+            continue;
+        if (!started)
+            fputs(",\"visibleCreatureStatus\":{", stdout);
+        fprintf(stdout, "%s\"monster-%u\":", started ? "," : "", mon->m_id);
+        emit_creature_status(mon);
+        started = TRUE;
+    }
+    if (started)
+        fputc('}', stdout);
+}
+
 /* Farlook-parity creature facts only: attitude, visible status, and known-species size.
    Never emit HP/AC/level or other probing-only combat numbers. */
 static void emit_public_creature_look_fields_at(int glyph, int x, int y) {
@@ -2695,7 +2795,6 @@ static void emit_public_creature_look_fields_at(int glyph, int x, int y) {
     const char *size_label = NULL;
     int emitted = 0;
     int accurate;
-    char trapbuf[BUFSZ];
 
     if (!isok(x, y) || !glyph_is_monster(glyph))
         return;
@@ -2733,46 +2832,8 @@ static void emit_public_creature_look_fields_at(int glyph, int x, int y) {
         }
     }
 
-    fputs(emitted++ ? ",\"status\":[" : "\"status\":[", stdout);
-    {
-        int status_count = 0;
-#define CREATURE_STATUS(token) do { \
-            if (status_count++) fputc(',', stdout); \
-            fputc('"', stdout); \
-            fputs(token, stdout); \
-            fputc('"', stdout); \
-        } while (0)
-        if (u.ustuck == mtmp) {
-            if (u.uswallow || iflags.save_uswallow)
-                CREATURE_STATUS(digests(mtmp->data) ? "swallowing you" : "engulfing you");
-            else if (Upolyd && sticks(gy.youmonst.data))
-                CREATURE_STATUS("being held");
-            else
-                CREATURE_STATUS("holding you");
-        }
-        if (mtmp->mfrozen)
-            CREATURE_STATUS("can't move");
-        else if (mtmp->msleeping)
-            CREATURE_STATUS("asleep");
-        else if ((mtmp->mstrategy & STRAT_WAITMASK) != 0)
-            CREATURE_STATUS("meditating");
-        if (mtmp->mleashed)
-            CREATURE_STATUS("leashed to you");
-        if (mtmp->mtrapped && cansee(mtmp->mx, mtmp->my)) {
-            struct trap *t = t_at(mtmp->mx, mtmp->my);
-            int tt = t ? t->ttyp : NO_TRAP;
-            if (tt == BEAR_TRAP || is_pit(tt) || tt == WEB) {
-                Snprintf(trapbuf, sizeof trapbuf, "trapped in %s",
-                         an(trapname(tt, FALSE)));
-                if (status_count++) fputc(',', stdout);
-                fputc('"', stdout);
-                json_escape(stdout, trapbuf);
-                fputc('"', stdout);
-            }
-        }
-#undef CREATURE_STATUS
-    }
-    fputc(']', stdout);
+    fputs(emitted ? ",\"status\":" : "\"status\":", stdout);
+    emit_creature_status(mtmp);
     fputc('}', stdout);
 }
 
@@ -2970,8 +3031,19 @@ static int public_ground_object_count_at(int x, int y) {
     return count;
 }
 
+/* Same visible adjectives as doname() in objnam.c. A lock or trap
+ * that the hero hasn't learned about must not change the display name
+ * or even the timing of a pile refresh. */
+enum { BOX_LABEL_LOCK = 1, BOX_LABEL_TRAP = 2 };
+static unsigned public_box_labels(struct obj *obj) {
+    if (!Is_box(obj) || !obj->dknown || Hallucination)
+        return 0;
+    return ((obj->lknown && !obj->obroken && obj->olocked) ? BOX_LABEL_LOCK : 0)
+           | ((obj->tknown && obj->otrapped) ? BOX_LABEL_TRAP : 0);
+}
+
 /* Extended (Godot) mode: a cheap fingerprint of the hero square's seen
- * objects (ids and quantities), so a pickup, drop or theft there sends a
+ * objects (ids, quantities and known box labels), so a change sends a
  * fresh pile even though the square is never reprinted (its glyph stays
  * the hero). Electron's event stream is unchanged. */
 static unsigned long hero_pile_signature(int x, int y) {
@@ -2982,6 +3054,7 @@ static unsigned long hero_pile_signature(int x, int y) {
         if (!otmp->dknown) continue;
         sig = (sig ^ (unsigned long) otmp->o_id) * 16777619UL;
         sig = (sig ^ (unsigned long) otmp->quan) * 16777619UL;
+        sig = (sig ^ public_box_labels(otmp)) * 16777619UL;
     }
     return sig;
 }
@@ -3020,6 +3093,16 @@ static int should_emit_ground_pile_snapshot_at(int x, int y) {
     return public_ground_object_count_at(x, y) > 0 || ground_pile_snapshot_known[x][y];
 }
 
+/* The public equipment portion of can_twoweapon(), which itself can
+ * drop an item. Only the real command may test curses, artifacts or
+ * slippery hands. Both slots and the current form must be suitable. */
+static boolean public_pair_weapon(struct obj *item) {
+    return item && !bimanual(item)
+           && ((item->oclass == WEAPON_CLASS
+                && !is_launcher(item) && !is_ammo(item) && !is_missile(item))
+               || is_weptool(item));
+}
+
 static void emit_object_public_action_affordances_array(const struct obj *otmp) {
     const char *tokens[80];
     char unpaid_owner_token[64] = {0};
@@ -3051,6 +3134,13 @@ static void emit_object_public_action_affordances_array(const struct obj *otmp) 
     if (otmp->owornmask & W_WEP) {
         OBJ_AFFORD("wield");
         OBJ_AFFORD("wielded");
+    }
+    if (bridge_extended_events() && (otmp == uwep || otmp == uswapwep)) {
+        if (u.twoweap)
+            OBJ_AFFORD("usingTwoWeapons");
+        else if (!uarms && gy.youmonst.data && could_twoweap(gy.youmonst.data)
+                 && public_pair_weapon(uwep) && public_pair_weapon(uswapwep))
+            OBJ_AFFORD("tryTwoWeapons");
     }
     if (otmp->owornmask & W_ARMOR) OBJ_AFFORD("takeOff");
     if (otmp->owornmask & W_ACCESSORY) OBJ_AFFORD("remove");
@@ -3244,7 +3334,11 @@ static void emit_public_ground_display_name(char *buf, size_t bufsz, struct obj 
          * sack, oilskin sack, bag of holding or bag of tricks is "a bag",
          * as NetHack itself shows it (no spoilers). */
         const char *base = public_container_name(otmp->otyp);
-        Snprintf(buf, bufsz, "%s%s", (otmp->quan == 1L) ? "a " : "", base ? base : "container");
+        unsigned labels = bridge_extended_events() ? public_box_labels(otmp) : 0;
+        Snprintf(buf, bufsz, "%s%s%s%s", (otmp->quan == 1L) ? "a " : "",
+                 (labels & BOX_LABEL_TRAP) ? "trapped " : "",
+                 (labels & BOX_LABEL_LOCK) ? "locked " : "",
+                 base ? base : "container");
         return;
     }
     public_object_display_name(buf, bufsz, otmp, glyph);
@@ -3832,6 +3926,36 @@ static void shim_cb(const char *name, void *ret_ptr, const char *fmt, ...) {
         begin_prompt_lifecycle(prompt_purpose);
         emit_event_start(input_state == commandInp ? "bridge_command_prompt" : "bridge_direction_prompt");
         fputs(input_state == commandInp ? ",\"query\":\"Choose a command.\",\"choices\":\"\"" : ",\"query\":\"Choose a direction or map target.\",\"choices\":\"ykulnjbh.<>\"", stdout);
+        /* A live user preference (also editable through O), never the
+         * hidden prayer timeout or the likely outcome of praying. */
+        if (bridge_extended_events() && input_state == commandInp) {
+            fprintf(stdout, ",\"confirmsPrayer\":%s", ParanoidPray ? "true" : "false");
+            fprintf(stdout, ",\"confirmsTrap\":%s", ParanoidTrap ? "true" : "false");
+            /* Only the anatomy checks in dokick(). Whether the kick
+             * succeeds, or what it hits, belongs to the game. */
+            if (gy.youmonst.data
+                && (nolimbs(gy.youmonst.data) || slithy(gy.youmonst.data)
+                    || verysmall(gy.youmonst.data)
+                    || gy.youmonst.data->mlet == S_LIZARD))
+                fputs(",\"formCanKick\":false", stdout);
+            /* The wielded item's eligibility, independent of any actual
+             * box, hidden lock, damage roll or chance of success. */
+            if (u_have_forceable_weapon())
+                fputs(",\"canForceLock\":true", stdout);
+            /* The hero can feel being caught even when the optional
+             * Trap status is disabled. Never send an escape counter. */
+            if (u.utrap && (u.utraptype == TT_BEARTRAP
+                            || u.utraptype == TT_WEB || u.utraptype == TT_PIT))
+                fputs(",\"canStruggle\":true", stdout);
+            /* Travel can suppress BL_TIME even across later stationary
+             * moves. Resync only the public counter at the input boundary. */
+            if (flags.time)
+                fprintf(stdout, ",\"turn\":%ld", svm.moves);
+            emit_visible_pet_names();
+            emit_visible_creature_status();
+        }
+        if (bridge_extended_events() && input_state == getdirInp)
+            fprintf(stdout, ",\"power\":%d", u.uen);
         /* What a map target is for, from NetHack's own modes: _ travel, or
          * #terrain's view (the front end needn't guess from messages). */
         if (bridge_extended_events() && input_state == getposInp) {
@@ -3972,6 +4096,13 @@ static void shim_cb(const char *name, void *ret_ptr, const char *fmt, ...) {
         return;
     }
 
+    /* look_here flushes the message window, then names each stack before
+     * displaying the list. This can reveal appearances beneath the top
+     * object after the map glyph was printed. Send those newly visible
+     * rows before the HUD builds its list and drag targets. */
+    if (!strcmp(name, "shim_display_nhwindow"))
+        check_hero_pile_change();
+
     if (!strcmp(name, "shim_get_nh_event")) {
         if (isok(u.ux, u.uy) && public_ground_object_count_at(u.ux, u.uy) > 0 && !ground_pile_snapshot_known[u.ux][u.uy])
             emit_ground_pile_snapshot_event(WIN_MAP, u.ux, u.uy);
@@ -4079,6 +4210,10 @@ static void shim_cb(const char *name, void *ret_ptr, const char *fmt, ...) {
         const char *prompt_purpose = is_ring_finger_prompt(query, resp) ? "prompt.equipmentRingFinger" : (contains_icase(query, "direction") ? "prompt.direction" : "prompt.question");
         begin_prompt_lifecycle(prompt_purpose);
         int ch = is_ring_finger_prompt(query, resp) ? try_pop_matching_key(resp) : 0;
+        /* spelleffects spends Power before getdir and defers the normal
+         * status flush until after the choice. Report the public meter. */
+        if (bridge_extended_events() && !strcmp(prompt_purpose, "prompt.direction"))
+            fprintf(stdout, ",\"power\":%d", u.uen);
         if (ch) {
             *(char *)ret_ptr = (char) ch;
             fputs(",\"query\":\"", stdout); json_escape(stdout, query); fputs("\",\"choices\":\"", stdout); json_escape(stdout, resp); fputs("\",\"autoAnswered\":true,\"autoAnswerReason\":\"queued-ring-finger\"", stdout);
@@ -4093,6 +4228,14 @@ static void shim_cb(const char *name, void *ret_ptr, const char *fmt, ...) {
             return;
         }
         fputs(",\"query\":\"", stdout); json_escape(stdout, query); fputs("\",\"choices\":\"", stdout); json_escape(stdout, resp); fputs("\"", stdout);
+        /* The method follows the visibly wielded weapon (doforce), not
+         * the condition of the lock, the weapon or anything inside. */
+        if (bridge_extended_events() && uwep && !Hallucination
+            && contains_icase(query, "here; force its lock?")) {
+            fputs(is_blade(uwep) && !is_pick(uwep)
+                  ? ",\"forceMethod\":\"pry\"" : ",\"forceMethod\":\"bash\"",
+                  stdout);
+        }
         /* The answer Enter or Space gives (the bracketed letter in NetHack's
          * "[ynq] (n)"), so a front end can show and honour it. */
         if (bridge_extended_events() && def > 0 && def < 128) {
@@ -4305,7 +4448,10 @@ static void shim_cb(const char *name, void *ret_ptr, const char *fmt, ...) {
     /* Pull out high-value event fields for Electron without exposing structs. */
     if (!strcmp(name, "shim_clear_nhwindow") || !strcmp(name, "shim_destroy_nhwindow")) {
         int win = va_int_arg(&ap);
-        if (!strcmp(name, "shim_clear_nhwindow")) memset(ground_pile_snapshot_known, 0, sizeof ground_pile_snapshot_known);
+        if (!strcmp(name, "shim_clear_nhwindow")) {
+            memset(ground_pile_snapshot_known, 0, sizeof ground_pile_snapshot_known);
+            if (win == WIN_MAP) resend_vision = 1;
+        }
         fprintf(stdout, ",\"window\":%d", win);
     } else if (!strcmp(name, "shim_number_pad")) {
         int enabled = va_int_arg(&ap);

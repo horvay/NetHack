@@ -2,7 +2,7 @@ class_name QuickAim
 extends Control
 ## The map is a drop target only during an aimed shortcut drag. The HUD
 ## stays above it, so rearranging shortcuts cannot accidentally fire one.
-## Releasing away from an explored ray never starts a command.
+## Releasing over unexplored terrain never starts a command.
 
 var screen: GameScreen
 var _banner := PanelContainer.new()
@@ -46,6 +46,7 @@ func _notification(what: int) -> void:
 		var data: Variant = get_viewport().gui_get_drag_data()
 		if data is Dictionary and data.has("aim") and screen.input_router.can_use_map_actions():
 			_aiming = true
+			screen.hud.action_bar.set_aiming(true)
 			screen.input_router.clear_hover()
 			mouse_filter = Control.MOUSE_FILTER_STOP
 	elif what == NOTIFICATION_DRAG_END:
@@ -64,22 +65,26 @@ func _stop() -> void:
 	_clear_aim()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_aiming = false
+	screen.hud.action_bar.set_aiming(false)
 
 
 func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
 	if not _aiming or not data is Dictionary or not data.has("aim") or screen.dialogs.owns_input():
 		return false
 	var cell := screen.world.cell_at_screen(_pointer)
-	var reason := screen.input_router.aim_obstacle(cell)
+	var needs_direction: bool = not (data.aim == "zap" and ItemActions.undirected_wand(data.inventory_slot))
+	var reason := screen.input_router.aim_obstacle(cell) if needs_direction else ""
 	var valid := reason == ""
 	if not MapModel.in_bounds(cell) or not screen.state.map.is_explored(cell):
 		_clear_aim()
 		return false
-	screen.world.preview_direction(cell, true, valid)
+	screen.world.preview_direction(cell if needs_direction else screen.state.map.hero, needs_direction, valid)
 	_banner.offset_top = 30.0 if screen.danger.panel.visible else 20.0
 	screen.hud.place_banner(_banner, 348.0)
 	_banner.show()
-	if valid:
+	if not needs_direction:
+		_label.text = "Release to light the area" if data.inventory_slot.semanticName == "light" else "Release to use this wand"
+	elif valid:
 		var direction := screen.input_router.direction_name(InputRouter.aim_step(cell - screen.state.map.hero))
 		_label.text = "Release to %s %s" % [str(data.aim).to_lower(), direction]
 	else:

@@ -1,0 +1,19 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "object/stone-mold",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 5, "lit": true, "suppressAdjacentMonsters": true, "pet": "none",
+    "map": { "topLeft": { "dx": -4, "dy": -2 }, "rows": [
+      "---------", "|.......|", "|...@...|", "|.......|", "---------"
+    ] }
+  },
+  "ground": [
+    { "at": { "dx": 1, "dy": 0 }, "object": { "typeId": "STATUE", "corpseMonsterTypeId": "RED_MOLD", "identityKnown": true } },
+    { "at": { "dx": -1, "dy": 0 }, "object": { "typeId": "STATUE", "corpseMonsterTypeId": "HORSE", "identityKnown": true } }
+  ],
+  "monsters": [{ "typeId": "RED_MOLD", "at": { "dx": 2, "dy": 0 }, "attitude": "hostile" }],
+  "inventory": [],
+  "expectedPublicFacts": { "mapAffordances": ["statue of a red mold", "red mold", "statue of a horse"] }
+}

@@ -3,8 +3,71 @@ extends Control
 ## Frame a painted character with the same compass as the gear board.
 ## The frame is drawn at the actual display size, independent of the art.
 
+const MEDALLION := preload("res://game/ui/hero_medallion.gdshader")
+# Horizontal center and width of the portrait in normalized texture space.
+const FRAMES := {
+	"dwarf-caveman-female-avatar": Vector2(0.61, 0.47),
+	"dwarf-caveman-male-avatar": Vector2(0.6, 0.49),
+	"elf-wizard-female-avatar": Vector2(0.505, 0.47),
+	"elf-wizard-male-avatar": Vector2(0.485, 0.47),
+	"gnome-archeologist-male-avatar": Vector2(0.46, 0.56),
+	"gnome-caveman-female-avatar": Vector2(0.58, 0.73),
+	"gnome-caveman-male-avatar": Vector2(0.53, 0.60),
+	"gnome-healer-female-avatar": Vector2(0.53, 0.49),
+	"gnome-healer-male-avatar": Vector2(0.45, 0.6),
+	"gnome-ranger-male-avatar": Vector2(0.53, 0.62),
+	"gnome-wizard-female-avatar": Vector2(0.49, 0.51),
+	"gnome-wizard-male-avatar": Vector2(0.48, 0.6),
+	"human-barbarian-female-avatar": Vector2(0.57, 0.44),
+	"human-barbarian-male-avatar": Vector2(0.53, 0.44),
+	"human-caveman-female-avatar": Vector2(0.6, 0.43),
+	"human-caveman-male-avatar": Vector2(0.6, 0.43),
+	"human-healer-female-avatar": Vector2(0.51, 0.45),
+	"human-healer-male-avatar": Vector2(0.515, 0.45),
+	"human-knight-female-avatar": Vector2(0.565, 0.45),
+	"human-knight-male-avatar": Vector2(0.55, 0.45),
+	"human-monk-female-avatar": Vector2(0.56, 0.44),
+	"human-monk-male-avatar": Vector2(0.52, 0.44),
+	"human-priest-male-avatar": Vector2(0.54, 0.44),
+	"human-ranger-male-avatar": Vector2(0.48, 0.46),
+	"human-rogue-female-avatar": Vector2(0.4, 0.49),
+	"human-rogue-male-avatar": Vector2(0.435, 0.49),
+	"human-tourist-female-avatar": Vector2(0.545, 0.47),
+	"human-tourist-male-avatar": Vector2(0.545, 0.47),
+	"human-wizard-female-avatar": Vector2(0.48, 0.48),
+	"human-wizard-male-avatar": Vector2(0.47, 0.48),
+	"orc-barbarian-female-avatar": Vector2(0.6, 0.45),
+	"orc-barbarian-male-avatar": Vector2(0.61, 0.45),
+	"orc-rogue-female-avatar": Vector2(0.45, 0.49),
+	"orc-wizard-female-avatar": Vector2(0.505, 0.47),
+	"orc-wizard-male-avatar": Vector2(0.49, 0.48),
+}
+
 var art := TextureRect.new()
 var _glow: GradientTexture2D
+
+
+static func frame(asset: String) -> Vector3:
+	var crop: Vector2 = FRAMES.get(asset, Vector2(0.5, 0.55))
+	# The gnome's long club makes his art wider than it is tall.
+	var top := 0.10 if asset == "gnome-caveman-male-avatar" else 0.0
+	return Vector3(crop.x, crop.y, top)
+
+
+static func bust(asset: String, painting: Texture2D) -> AtlasTexture:
+	var crop := frame(asset)
+	var portrait := AtlasTexture.new()
+	portrait.atlas = painting
+	var size := painting.get_size()
+	portrait.region = Rect2(size * Vector2(crop.x - crop.y * 0.4, crop.z), size * Vector2(0.8, 0.89) * crop.y)
+	return portrait
+
+
+static func medallion(asset: String) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = MEDALLION
+	material.set_shader_parameter("framing", frame(asset))
+	return material
 
 
 func _init() -> void:

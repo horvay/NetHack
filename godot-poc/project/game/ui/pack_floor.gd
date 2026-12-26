@@ -51,7 +51,7 @@ func refresh() -> void:
 	var pile := screen.state.map.pile(screen.state.map.hero)
 	title.text = "At your feet" if pile.is_empty() else "At your feet  ·  %d" % pile.size()
 	if pile.is_empty():
-		var text := UiTheme.caption("Drag an item here to drop it.")
+		var text := UiTheme.caption("Drop items here")
 		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -92,6 +92,13 @@ func _build_stack(button: Button, item: Dictionary) -> void:
 	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	button.add_child(text)
 	var quantity := int(item.get("quantity", 1))
+	var cost := ItemText.price(item)
+	var price: Label
+	if cost > 0:
+		price = UiTheme.caption(ItemText.price_label(item), UiTheme.GOLD, 15)
+		price.clip_text = true
+		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		button.add_child(price)
 	var count := UiTheme.caption(str(quantity), Color.WHITE, 15)
 	count.add_theme_constant_override("outline_size", 5)
 	count.visible = quantity > 1
@@ -104,13 +111,25 @@ func _build_stack(button: Button, item: Dictionary) -> void:
 		count.position = Vector2(width - count.size.x - 6, 3) if compact else Vector2(7, 3)
 		text.add_theme_font_size_override("font_size", 14 if compact else 17)
 		text.position = Vector2(3, 29) if compact else Vector2(51, 0)
-		text.size = Vector2(width - 6, button.size.y - 30) if compact else Vector2(width - 58, button.size.y))
+		text.size = Vector2(width - 6, button.size.y - 30) if compact else Vector2(width - 58, button.size.y)
+		if price:
+			if compact:
+				art.position.x = 4
+				count.position = Vector2(4, 3)
+				price.text = "%d gold" % cost if width >= 105 else str(cost)
+				price.position = Vector2(32, 4)
+				price.size = Vector2(width - 35, 24)
+			else:
+				price.text = ItemText.price_label(item)
+				text.size.y = button.size.y * 0.54
+				price.position = Vector2(51, text.size.y - 2)
+				price.size = Vector2(text.size.x, button.size.y - text.size.y))
 
 
 func _drag(_at: Vector2, item: Dictionary, source: Control) -> Variant:
 	if not screen.state.is_waiting_for_command():
 		return null
-	source.set_drag_preview(UiTheme.drag_preview(item, screen.state))
+	source.set_drag_preview(UiTheme.pack_drag(item, screen.state))
 	return {"floor_id": int(item.get("objectId", 0)), "floor_item": item, "cell": screen.state.map.hero}
 
 
@@ -127,7 +146,11 @@ func _notification(what: int) -> void:
 	if what not in [NOTIFICATION_DRAG_BEGIN, NOTIFICATION_DRAG_END] or not is_inside_tree():
 		return
 	var style := UiTheme.inset_style()
-	if what == NOTIFICATION_DRAG_BEGIN and _can_drop(Vector2.ZERO, get_viewport().gui_get_drag_data()):
+	var held: Variant = get_viewport().gui_get_drag_data() if what == NOTIFICATION_DRAG_BEGIN else null
+	manage.text = "Pick up & drop"
+	if _can_drop(Vector2.ZERO, held):
+		var count := int(held.get("drop_count", held.inventory_slot.get("quantity", 1)))
+		manage.text = "Drop %d" % count if count > 1 else "Drop"
 		style.border_color = UiTheme.TEAL
 		style.bg_color = Color("153434")
 	add_theme_stylebox_override("panel", style)

@@ -57,6 +57,7 @@ static var _shared: TileResolver
 var assets: Dictionary = {}
 var tile_map: Dictionary = {}
 var _textures: Dictionary = {}
+var _statues: Dictionary[String, Texture2D] = {}
 ## asset_for_cell results by cell signature: a glyph's art never changes.
 var _memo: Dictionary = {}
 var _slug_regex := RegEx.create_from_string("[^a-z0-9]+")
@@ -87,6 +88,45 @@ func texture(asset_id: String) -> Texture2D:
 	if not _textures.has(asset_id):
 		_textures[asset_id] = load(TILE_DIR + asset_id + ".png")
 	return _textures[asset_id]
+
+
+## The creature and its statue share a silhouette, never the live palette.
+## Build once per subject, without modifying the imported monster texture.
+func statue_texture(asset_id: String) -> Texture2D:
+	if _statues.has(asset_id):
+		return _statues[asset_id]
+	var source := texture(asset_id)
+	if source == null:
+		return null
+	var figure := source.get_image()
+	var bounds := figure.get_used_rect()
+	if not bounds.has_area():
+		return null
+	figure = figure.get_region(bounds)
+	var scale := minf(26.0 / bounds.size.x, 23.0 / bounds.size.y)
+	figure.resize(roundi(bounds.size.x * scale), roundi(bounds.size.y * scale), Image.INTERPOLATE_NEAREST)
+	var stone := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	# Capstone, recessed course and broad foot, lit from the upper left.
+	stone.fill_rect(Rect2i(4, 22, 24, 4), Color("252936"))
+	stone.fill_rect(Rect2i(5, 22, 22, 1), Color("eff1e9"))
+	stone.fill_rect(Rect2i(5, 23, 22, 2), Color("909daa"))
+	stone.fill_rect(Rect2i(6, 25, 20, 3), Color("414959"))
+	stone.fill_rect(Rect2i(7, 26, 17, 2), Color("737f90"))
+	stone.fill_rect(Rect2i(3, 28, 26, 3), Color("252936"))
+	stone.fill_rect(Rect2i(4, 28, 24, 1), Color("c8d0d4"))
+	stone.fill_rect(Rect2i(4, 29, 23, 1), Color("687385"))
+	var palette := [Color("252936"), Color("505b6f"), Color("78879a"), Color("a1b0bb"),
+		Color("c9d3d8"), Color("edf0e9")]
+	var offset := Vector2i((32 - figure.get_width()) >> 1, 23 - figure.get_height())
+	for y in figure.get_height():
+		for x in figure.get_width():
+			var pixel := figure.get_pixel(x, y)
+			if pixel.a < 0.5:
+				continue
+			var shade := clampi(int(pixel.get_luminance() * 7.0 + 0.5), 0, 5)
+			stone.set_pixelv(offset + Vector2i(x, y), palette[shade])
+	_statues[asset_id] = ImageTexture.create_from_image(stone)
+	return _statues[asset_id]
 
 
 func portrait(asset_id: String) -> Texture2D:
@@ -264,6 +304,10 @@ func _append_class_noun(appearance: String, noun: String) -> String:
 	if text == "" or noun == "":
 		return text
 	var lower := text.to_lower()
+	# simpleonames pluralizes a stack's appearance ("dark green potions").
+	# Match the item pictured on the card regardless of the quantity.
+	if lower.ends_with(" " + noun + "s"):
+		return text.left(-1)
 	if noun == "spellbook":
 		if lower.contains("spellbook") or lower.contains("spell book") or lower.contains("book"):
 			return text
@@ -444,6 +488,12 @@ func _asset_for_cell(cell: Dictionary, character: Dictionary) -> String:
 		candidates.append(chars.get(ch, ""))
 	for candidate in candidates:
 		var id := _class_checked(str(candidate), ch, kind)
+		# Only the public "(lit)" state changes an unidentified lamp.
+		# An oil lamp and an unknown magic lamp share the ordinary art.
+		if id in ["lamp", "oil-lamp", "magic-lamp"]:
+			if "(lit)" in str(cell.get("displayName", "")):
+				return "lamp-lit"
+			return "magic-lamp" if id == "magic-lamp" and not hides_name else "lamp"
 		if id != "":
 			return id
 	return ""
@@ -460,10 +510,14 @@ func _class_checked(id: String, ch: String, kind: String) -> String:
 	if id == "" or not has_asset(id):
 		return ""
 	var classes := str(assets[id].get("objectClasses", ""))
-	if classes == "" or not CLASS_NOUNS.has(ch) or not (kind == "" or kind == "object" or kind == "item") or classes.contains(ch):
+	if not CLASS_NOUNS.has(ch) or not _is_object_kind(kind) or classes.contains(ch):
 		return id
+	# Some shared names (confuse monster and magic mapping) have both a
+	# scroll and a spellbook tile, but no class on the bare asset.
 	var qualified := "%s-%s" % [id, CLASS_NOUNS[ch]]
-	return qualified if has_asset(qualified) else ""
+	if has_asset(qualified):
+		return qualified
+	return id if classes == "" else ""
 
 
 func is_overlay(asset_id: String) -> bool:

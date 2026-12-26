@@ -17,6 +17,10 @@ var kinds := PackedInt32Array()
 var infos: Array = []
 var liquid_cells: Array[Vector2i] = []
 var glow_cells: Array[Dictionary] = []
+var unseen_marks: Dictionary[Vector2i, Texture2D] = {}
+## A creature can completely cover an object. These are only items
+## already drawn or remembered by the player.
+var covered_items: Dictionary[Vector2i, Dictionary] = {}
 var high_contrast := false
 ## Cells whose object isn't drawn yet: a replayed throw lands there later.
 var held_back: Dictionary = {}
@@ -43,7 +47,7 @@ func _classify_all() -> void:
 	infos.resize(kinds.size())
 	for i in kinds.size():
 		var cell: Variant = state.map.cells[i]
-		var info: Dictionary = Terrain.classify(cell) if cell != null else {"kind": Terrain.Kind.NONE, "cmap": -1}
+		var info: Dictionary = Terrain.classify(cell) if cell != null and state.map.is_explored(Vector2i(i % MapModel.WIDTH, i / MapModel.WIDTH)) else {"kind": Terrain.Kind.NONE, "cmap": -1}
 		infos[i] = info
 		kinds[i] = info.kind
 
@@ -54,6 +58,8 @@ func _draw() -> void:
 	_classify_all()
 	liquid_cells.clear()
 	glow_cells.clear()
+	unseen_marks.clear()
+	covered_items.clear()
 	for y in MapModel.HEIGHT:
 		for x in MapModel.WIDTH:
 			_draw_ground(Vector2i(x, y))
@@ -100,6 +106,12 @@ func _draw_ground(pos: Vector2i) -> void:
 			return
 		Terrain.Kind.CORRIDOR:
 			draw_texture_rect(TerrainPainter.pick(painter.corridors, pos), rect, false)
+			for dir: Vector2i in Wayfinding.CARDINAL:
+				if kind_at(pos + dir) not in [Terrain.Kind.NONE, Terrain.Kind.STONE] or dir == state.wayfinding.passage_edges.get(pos, Vector2i.ZERO):
+					continue
+				draw_texture_rect(TerrainPainter.pick(painter.verges[dir], pos), rect, false)
+				if dir == Vector2i.DOWN:
+					draw_texture_rect(painter.foundation, Rect2(rect.position + Vector2.DOWN * TILE, rect.size), false)
 		Terrain.Kind.WATER, Terrain.Kind.LAVA:
 			liquid_cells.append(pos)
 			return
@@ -109,6 +121,18 @@ func _draw_ground(pos: Vector2i) -> void:
 			draw_texture_rect(TerrainPainter.pick(painter.floors, pos), rect, false, Color(0.75, 0.95, 1.15))
 		_:
 			draw_texture_rect(TerrainPainter.pick(painter.floors, pos), rect, false)
+	if kind == Terrain.Kind.DOORWAY:
+		# Two jambs and a worn sill distinguish a passage from solid wall.
+		var horizontal := kind_at(pos + Vector2i.LEFT) == Terrain.Kind.WALL or kind_at(pos + Vector2i.RIGHT) == Terrain.Kind.WALL
+		var along := Vector2.RIGHT if horizontal else Vector2.DOWN
+		var across := Vector2.DOWN if horizontal else Vector2.RIGHT
+		for n in [0, 29]:
+			var p: Vector2 = rect.position + along * n
+			draw_rect(Rect2(p, along * 3 + across * TILE), Color("272634"))
+			for t in [1, 26]:
+				draw_rect(Rect2(p + across * t, along * 3 + across * 5), Color("c1965a"))
+		for t in [5, 25]:
+			draw_rect(Rect2(rect.position + across * t + along * 3, along * 26 + across), Color("977b56"))
 	# Walls cast soft contact shadows onto the ground beside them.
 	if kind_at(pos + Vector2i.UP) == Terrain.Kind.WALL:
 		draw_texture_rect(painter.shadows["n"], rect, false)
@@ -120,21 +144,30 @@ func _draw_ground(pos: Vector2i) -> void:
 
 func _draw_wall(pos: Vector2i, rect: Rect2) -> void:
 	var below := kind_at(pos + Vector2i.DOWN)
+	var above := kind_at(pos + Vector2i.UP)
+	var left := kind_at(pos + Vector2i.LEFT)
+	var right := kind_at(pos + Vector2i.RIGHT)
+	var corner := (above == Terrain.Kind.WALL or below == Terrain.Kind.WALL) and (left == Terrain.Kind.WALL or right == Terrain.Kind.WALL)
+	if below in [Terrain.Kind.NONE, Terrain.Kind.STONE]:
+		draw_texture_rect(painter.foundation, Rect2(rect.position + Vector2.DOWN * TILE, rect.size), false)
 	if Terrain.is_walkable(below):
 		draw_texture_rect(TerrainPainter.pick(painter.wall_faces, pos), rect, false)
 		# Decorative recessed lamps on lit, visible masonry only. An even
 		# cadence independent of what lies on the other side of the wall.
 		if pos.x % 5 == 2 and state.map.is_visible(pos) and state.map.is_lit(pos + Vector2i.DOWN) and below == Terrain.Kind.FLOOR:
+			draw_texture_rect(painter.post, rect, false)
 			_wall_lamp(rect.get_center())
 			glow_cells.append({"pos": pos, "kind": "wall"})
 		return
 	draw_texture_rect(TerrainPainter.pick(painter.wall_tops, pos), rect, false)
-	if Terrain.is_walkable(kind_at(pos + Vector2i.UP)):
+	if Terrain.is_walkable(above):
 		draw_texture_rect(painter.rims["n"], rect, false)
-	if Terrain.is_walkable(kind_at(pos + Vector2i.LEFT)):
+	if Terrain.is_walkable(left):
 		draw_texture_rect(painter.rims["w"], rect, false)
-	if Terrain.is_walkable(kind_at(pos + Vector2i.RIGHT)):
+	if Terrain.is_walkable(right):
 		draw_texture_rect(painter.rims["e"], rect, false)
+	if corner:
+		draw_texture_rect(painter.post, rect, false, Color("d6d7e4"))
 
 
 func _wall_lamp(at: Vector2) -> void:
@@ -151,7 +184,7 @@ func _wall_lamp(at: Vector2) -> void:
 
 func _draw_contents(pos: Vector2i) -> void:
 	var cell := state.map.cell(pos)
-	if cell.is_empty():
+	if cell.is_empty() or not state.map.is_explored(pos):
 		return
 	var rect := _rect(pos)
 	var info: Dictionary = infos[MapModel.index_of(pos)]
@@ -161,11 +194,11 @@ func _draw_contents(pos: Vector2i) -> void:
 	if cmap in [25, 26, 29, 30]:
 		# Staircases are painted (TerrainPainter): up and down read apart.
 		draw_texture_rect(painter.stairs_up if cmap in [25, 29] else painter.stairs_down, rect, false)
-		glow_cells.append({"pos": pos, "kind": "stairs"})
+		glow_cells.append({"pos": pos, "kind": "descent" if cmap in Terrain.DESCENTS else "stairs"})
 	elif feature != "":
 		draw_texture_rect(resolver.texture(feature), rect, false)
 		if Terrain.STAIRS.has(cmap):
-			glow_cells.append({"pos": pos, "kind": "stairs"})
+			glow_cells.append({"pos": pos, "kind": "descent" if cmap in Terrain.DESCENTS else "stairs"})
 		elif cmap == 37 or cmap == 36:
 			glow_cells.append({"pos": pos, "kind": "fountain"})
 		elif cmap == 33:
@@ -196,7 +229,13 @@ func _draw_contents(pos: Vector2i) -> void:
 			# current.
 			var here := state.map.pile(pos)
 			under = pile_item_cell(here[0]) if not here.is_empty() else {}
-		if not under.is_empty():
+		elif not state.map.blind and state.map.is_visible(pos) and not held_back.has(pos):
+			if under.is_empty():
+				under = state.map.covered_boxes.get(pos, {})
+			if not under.is_empty():
+				covered_items[pos] = under
+			return
+		if not under.is_empty() and not held_back.has(pos):
 			_draw_object(under, pos, rect, feature)
 		return
 	if held_back.has(pos):
@@ -210,8 +249,14 @@ func _draw_object(cell: Dictionary, pos: Vector2i, rect: Rect2, feature: String)
 	var main := resolver.asset_for_cell(cell, state.character)
 	if main == "" or main == feature:
 		return
-	var tex := resolver.texture(main)
+	var style := object_style(cell)
+	var tex := resolver.statue_texture(main) if style == "statue" else resolver.texture(main)
 	if tex == null:
+		return
+	if cell.get("semanticKind") == "invisible":
+		# A remembered location uses the public question-mark sprite.
+		# Keep that symbol readable above the fog, like the stair markers.
+		unseen_marks[pos] = tex
 		return
 	var pile := state.map.pile(pos)
 	var several := int(cell.get("glyphFlags", 0)) & 0x80 != 0 or pile.size() > 1
@@ -219,12 +264,12 @@ func _draw_object(cell: Dictionary, pos: Vector2i, rect: Rect2, feature: String)
 		# Several things lie here: the ones under the top item peek out
 		# behind it (or, when the hero hasn't seen them, its shadows).
 		_draw_pile_backs(pile, tex, rect)
-		rect = Rect2(rect.position + Vector2(-4, 3), rect.size * 0.9)
-	match object_style(cell):
+		rect = Rect2(rect.position + Vector2(-1, 3), rect.size * 0.9)
+	match style:
 		"corpse":
-			_draw_corpse(tex, rect)
+			draw_corpse(self, tex, rect)
 		"statue":
-			_draw_statue(tex, rect)
+			draw_texture_rect(tex, rect, false)
 		_:
 			# Leave a gutter around loot so the figure standing next to it
 			# reads first. Large obstacles still occupy their full square.
@@ -232,8 +277,8 @@ func _draw_object(cell: Dictionary, pos: Vector2i, rect: Rect2, feature: String)
 			var item_rect := rect.grow(-inset)
 			draw_texture_rect(tex, Rect2(item_rect.position + Vector2.DOWN, item_rect.size), false, Color(0, 0, 0, 0.45))
 			draw_texture_rect(tex, item_rect, false)
-	if several:
-		_draw_pile_badge(rect.position + Vector2(4, -3), pile.size())
+	if several and pos != state.map.hero:
+		draw_pile_badge(self, Vector2(pos * TILE) + Vector2(TILE - 5.5, 5.5), pile.size())
 
 
 static func object_style(cell: Dictionary) -> String:
@@ -291,21 +336,14 @@ static func object_under(cell: Dictionary) -> Dictionary:
 
 
 ## A fallen creature: its art on its side, drained of color, over a stain.
-func _draw_corpse(tex: Texture2D, rect: Rect2) -> void:
-	var center := rect.get_center() + Vector2(0, 4)
-	draw_set_transform(center + Vector2(0, 3), 0.0, Vector2(1.0, 0.45))
-	draw_circle(Vector2.ZERO, 12.0, Color(0.35, 0.03, 0.02, 0.55))
-	draw_set_transform(center, PI / 2.0, Vector2(0.78, 0.78))
-	draw_texture_rect(tex, Rect2(Vector2(-16, -16), Vector2(32, 32)), false, Color(0.62, 0.5, 0.48, 0.95))
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-
-## A creature turned to stone on a small plinth.
-func _draw_statue(tex: Texture2D, rect: Rect2) -> void:
-	var base := Rect2(rect.position + Vector2(5, 25), Vector2(22, 5))
-	draw_rect(base, Color("5d5f68"))
-	draw_rect(Rect2(base.position, Vector2(base.size.x, 1)), Color("8a8d98"))
-	draw_texture_rect(tex, rect.grow(-3).grow_side(SIDE_BOTTOM, -3), false, Color(0.78, 0.78, 0.84, 1.0))
+static func draw_corpse(canvas: CanvasItem, tex: Texture2D, rect: Rect2) -> void:
+	var ratio := rect.size / 32.0
+	var center := rect.get_center() + Vector2(0, 4) * ratio
+	canvas.draw_set_transform(center + Vector2(0, 3) * ratio, 0.0, Vector2(1.0, 0.45) * ratio)
+	canvas.draw_circle(Vector2.ZERO, 12.0, Color(0.35, 0.03, 0.02, 0.55))
+	canvas.draw_set_transform(center, PI / 2.0, Vector2(0.78, 0.78) * ratio)
+	canvas.draw_texture_rect(tex, Rect2(Vector2(-16, -16), Vector2(32, 32)), false, Color(0.62, 0.5, 0.48, 0.95))
+	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 ## The second and third things of a pile, smaller and darker, offset up and
@@ -317,26 +355,25 @@ func _draw_pile_backs(pile: Array, top: Texture2D, rect: Rect2) -> void:
 		if art:
 			backs.append(art)
 	if backs.is_empty():
-		backs = [top, top]
+		# One offset silhouette is enough for an unknown pile. A second
+		# copy can look like another item on the neighboring square.
+		backs = [top]
 	for i in range(backs.size() - 1, -1, -1):
-		var step := float(i + 1)
 		var size := rect.size * (0.72 - 0.06 * i)
-		var at := rect.position + Vector2(rect.size.x - size.x + step * 3.0, -step * 4.0)
+		var at := rect.position + Vector2(rect.size.x - size.x - 1.0, 2.0 - 2.0 * i)
 		var shade := 0.82 - 0.14 * i if pile.size() > 1 else 0.3
 		draw_texture_rect(backs[i], Rect2(at, size), false, Color(shade, shade, shade, 0.97))
 
 
-## How many things lie here, on a small gold coin at the top right ("+"
-## when the hero hasn't seen the pile).
-func _draw_pile_badge(origin: Vector2, count: int) -> void:
-	var at := origin + Vector2(TILE - 5.5, 5.5)
-	draw_circle(at, 5.2, Color(0, 0, 0, 0.7))
-	draw_circle(at, 4.4, PILE_BADGE_COLOR)
+## A gold counter for the stacks here, or "+" for an unknown pile.
+static func draw_pile_badge(canvas: CanvasItem, at: Vector2, count: int) -> void:
+	canvas.draw_circle(at, 5.2, Color(0, 0, 0, 0.7))
+	canvas.draw_circle(at, 4.4, PILE_BADGE_COLOR)
 	var text := str(count) if count > 1 else "+"
 	var font := UiTheme.bold_font()
 	var size := 8 if text.length() == 1 else 6
 	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	draw_string(font, at + Vector2(-width / 2.0, size * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color("1a1206"))
+	canvas.draw_string(font, at + Vector2(-width / 2.0, size * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color("1a1206"))
 
 
 func _feature_asset(pos: Vector2i, info: Dictionary) -> String:

@@ -6,14 +6,14 @@ extends RefCounted
 
 const SIZE := 32
 
-const FLOOR := Color("585655")
-const FLOOR_MORTAR := Color("302f32")
+const FLOOR := Color("54545c")
+const FLOOR_MORTAR := Color("2e2e3a")
 const MOSS := Color("455744")
-const CORRIDOR := Color("4b4237")
+const CORRIDOR := Color("544b43")
 const PEBBLE := Color("6b5f51")
-const WALL_TOP := Color("272f39")
-const WALL_RIM := Color("899395")
-const BRICK := Color("4c5866")
+const WALL_TOP := Color("303343")
+const WALL_RIM := Color("a1abb3")
+const BRICK := Color("535b70")
 const BRICK_MORTAR := Color("151921")
 const BRICK_WARM := Color("8c7b62")
 
@@ -21,10 +21,13 @@ static var _shared: TerrainPainter
 
 var floors: Array[Texture2D] = []
 var corridors: Array[Texture2D] = []
+var verges := {}
 var wall_tops: Array[Texture2D] = []
 var wall_faces: Array[Texture2D] = []
 ## Staircases, painted so up and down read apart at a glance: up rises
 ## toward warm light, down drops into darkness.
+var post: Texture2D
+var foundation: Texture2D
 var stairs_up: Texture2D
 var stairs_down: Texture2D
 ## Edge overlays keyed "n"/"s"/"e"/"w".
@@ -50,11 +53,18 @@ func paint_all() -> void:
 		wall_tops.append(_texture(_paint_wall_top()))
 	for i in 6:
 		wall_faces.append(_texture(_paint_wall_face()))
+	post = _texture(_paint_post())
+	foundation = _texture(_paint_foundation())
 	stairs_up = _texture(_paint_stairs(true))
 	stairs_down = _texture(_paint_stairs(false))
 	for side in ["n", "s", "e", "w"]:
 		rims[side] = _texture(_paint_rim(side))
 		shadows[side] = _texture(_paint_shadow(side))
+	# Worn stone coping at the edge of each known path.
+	for dir in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+		verges[dir] = []
+		for i in 6:
+			verges[dir].append(_texture(_paint_verge(dir)))
 
 
 ## Stable per-cell variant choice.
@@ -114,7 +124,13 @@ func _paint_slab(img: Image, rect: Rect2i) -> void:
 			var d := Vector2i(mini(x - inner.position.x, inner.end.x - 1 - x), mini(y - inner.position.y, inner.end.y - 1 - y))
 			if d.x + d.y < 1 or (d.x + d.y <= 2 and _rng.randf() < 0.22):
 				continue
-			var c := _jitter(tone, 0.016)
+			# Broken, low-contrast bands of mineral colour follow each slab.
+			var c := _jitter(tone, 0.013)
+			var grain := sin(x * 0.43 + y * 0.89 + rect.position.x) + cos(y * 0.81 + 0.2 * x)
+			if grain > 1.3:
+				c = c.lightened(0.017)
+			elif grain < -0.76:
+				c = c.darkened(0.048)
 			if y == inner.position.y or x == inner.position.x:
 				c = c.lightened(_rng.randf_range(0.05, 0.105))
 			elif y == inner.end.y - 1 or x == inner.end.x - 1:
@@ -164,7 +180,9 @@ func _paint_corridor() -> Image:
 	var img := _image()
 	for y in SIZE:
 		for x in SIZE:
-			img.set_pixel(x, y, _jitter(CORRIDOR, 0.022))
+			var grain := sin(x * 0.6 + y * 0.41) + cos(y * 0.39 - 0.8 * x)
+			var base := CORRIDOR.lightened(0.025) if grain > 1.15 else (CORRIDOR.darkened(0.054) if grain < -0.95 else CORRIDOR)
+			img.set_pixel(x, y, _jitter(base, 0.022))
 	for i in _rng.randi_range(5, 9):
 		var size := Vector2i(_rng.randi_range(2, 4), _rng.randi_range(2, 3))
 		var at := Vector2i(_rng.randi_range(1, SIZE - size.x - 1), _rng.randi_range(1, SIZE - size.y - 2))
@@ -174,6 +192,33 @@ func _paint_corridor() -> Image:
 				img.set_pixel(at.x + x, at.y + y, tone.lightened(0.12) if y == 0 else tone)
 		for x in size.x:
 			img.set_pixel(at.x + x, at.y + size.y, CORRIDOR.darkened(0.35))
+	return img
+
+
+## A broken, beveled strip just inside the trail, facing the void.
+func _paint_verge(dir: Vector2i) -> Image:
+	var img := _image()
+	var up := dir in [Vector2i.RIGHT, Vector2i.DOWN]
+	var joint := _rng.randi_range(10, 21)
+	for i in SIZE:
+		var seam := i == joint or i == 0
+		var lip := 2 if seam else _rng.randi_range(3, 4)
+		var chip := _rng.randf() < 0.15
+		for d in 9:
+			var color := BRICK_MORTAR
+			if d > lip:
+				color.a = (9.0 - d) * 0.085
+			elif d > 0 and not seam:
+				var lit := (d == lip if up else d == 1)
+				if lit and not chip:
+					color = _jitter(Color("988772"), 0.055)
+				elif d == 1 or d == lip or chip:
+					color = _jitter(Color("39353b"), 0.035)
+				else:
+					color = _jitter(Color("65594e"), 0.045)
+			var depth := SIZE - d - 1 if up else d
+			var pos := Vector2i(i, depth) if dir.y else Vector2i(depth, i)
+			img.set_pixelv(pos, color)
 	return img
 
 
@@ -224,10 +269,10 @@ func _paint_stairs(up: bool) -> Image:
 					img.set_pixel(x, y, _jitter(STEP_RISER.darkened(shade + 0.1), 0.012))
 		# A cold rim around the opening.
 		for x in range(hole.position.x - 1, hole.end.x + 1):
-			img.set_pixel(x, hole.position.y - 2, Color("7f93b8"))
+			img.set_pixel(x, hole.position.y - 2, Color("8adbd9"))
 		for y in range(hole.position.y - 1, hole.end.y + 1):
-			img.set_pixel(hole.position.x - 2, y, Color("4f5d78"))
-			img.set_pixel(hole.end.x + 1, y, Color("4f5d78"))
+			img.set_pixel(hole.position.x - 2, y, Color("498e9d"))
+			img.set_pixel(hole.end.x + 1, y, Color("498e9d"))
 	return img
 
 
@@ -265,6 +310,13 @@ func _paint_wall_face() -> Image:
 			elif y == 6:
 				c = WALL_RIM
 			img.set_pixel(x, y, c)
+	# Bronze string course. Single-pixel chips break up the long edges.
+	for x in SIZE:
+		img.set_pixel(x, 2, Color("111925"))
+		img.set_pixel(x, 3, _jitter(Color("9b7950"), 0.06))
+		img.set_pixel(x, 4, Color("332c30"))
+		if x in [0, 16]:
+			img.fill_rect(Rect2i(x, 0, 1, 7), BRICK_MORTAR)
 	# Brick courses, darker toward the floor.
 	var row_top := 7
 	var course := 0
@@ -306,9 +358,9 @@ func _paint_rim(side: String) -> Image:
 	var img := _image()
 	img.fill(Color(0, 0, 0, 0))
 	for i in SIZE:
-		for t in 2:
-			var c := WALL_RIM if t == 0 else WALL_RIM.darkened(0.35)
-			c.a = 0.95 if t == 0 else 0.7
+		var bevel := [WALL_RIM, Color("586479"), Color("1b2231"), Color("9a7952"), Color("131925")]
+		for t in bevel.size():
+			var c: Color = bevel[t] if i % 16 != 0 else BRICK_MORTAR
 			match side:
 				"n": img.set_pixel(i, t, c)
 				"s": img.set_pixel(i, SIZE - 1 - t, c)
@@ -333,4 +385,42 @@ func _paint_shadow(side: String) -> Image:
 				"s": img.set_pixel(i, SIZE - 1 - t, c)
 				"w": img.set_pixel(t, i, c)
 				"e": img.set_pixel(SIZE - 1 - t, i, c)
+	return img
+
+
+# Stone posts are part of the wall. The same cap repeats at corners, on
+# straight runs and beside doorframes. Nothing depends on hidden masonry.
+func _paint_post() -> Image:
+	var img := _image()
+	img.fill(Color.TRANSPARENT)
+	# Carved upright with two recessed channels.
+	for layer in [
+		[4, 5, 24, 27, "101622"], [6, 6, 20, 24, "343b4b"], [8, 6, 16, 22, "5b6574"],
+		[9, 7, 2, 20, "798697"], [21, 8, 2, 20, "485161"],
+		[12, 9, 2, 18, "363d51"], [18, 9, 2, 18, "363d51"],
+		[14, 10, 1, 16, "758193"], [20, 10, 1, 16, "758193"],
+		[5, 24, 22, 6, "1c2230"], [6, 24, 20, 1, "8a7356"],
+		[4, 26, 24, 4, "4a5060"], [4, 26, 24, 1, "879299"],
+		[3, 29, 26, 2, "29303f"], [3, 29, 26, 1, "5e6572"],
+		[5, 1, 22, 11, "131a27"], [3, 3, 26, 6, "121927"],
+		[5, 3, 22, 4, "6c7785"], [7, 2, 18, 1, "9cabb0"],
+		[6, 6, 20, 4, "3c4255"], [4, 6, 24, 1, "99a2a5"],
+		[6, 9, 20, 1, "8a6b44"], [9, 9, 14, 1, "e1b878"],
+	]:
+		img.fill_rect(Rect2i(layer[0], layer[1], layer[2], layer[3]), Color(layer[4]))
+	return img
+
+
+func _paint_foundation() -> Image:
+	# A narrow second course hangs below the cutaway's lower edge.
+	var img := _image()
+	for x in SIZE:
+		for y in 13:
+			var c := BRICK_MORTAR
+			if y == 1:
+				c = BRICK.darkened(0.25)
+			elif y > 1 and x % 16 != 0:
+				c = _jitter(BRICK, 0.035).darkened(0.35 + y * 0.046)
+			c.a = smoothstep(0.0, 9.0, 13 - y)
+			img.set_pixel(x, y, c)
 	return img

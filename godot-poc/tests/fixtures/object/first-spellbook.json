@@ -1,0 +1,18 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "object/first-spellbook",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 4,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none"
+  },
+  "ground": [],
+  "monsters": [],
+  "inventory": [
+    { "typeId": "SPE_HEALING", "identityKnown": true, "beatitude": "blessed", "beatitudeKnown": true }
+  ],
+  "expectedPublicFacts": { "inventoryRows": ["spellbook of healing"] }
+}

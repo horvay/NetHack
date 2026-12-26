@@ -127,7 +127,10 @@ static func theme() -> Theme:
 	var hover := button_style(Color("293e46"), Color(GOLD, 0.8))
 	var pressed := button_style(Color("384440"), GOLD)
 	var disabled := button_style(Color("111d24"), Color("24333c"))
-	var focus := button_style(Color(0, 0, 0, 0), GOLD)
+	# Gold marks a selection or recommended action. The live controller
+	# and keyboard cursor must stay visible on gold buttons as well.
+	var focus := button_style(Color.TRANSPARENT, TEAL)
+	focus.set_border_width_all(3)
 	focus.draw_center = false
 	for type in ["Button", "MenuButton", "OptionButton"]:
 		t.set_stylebox("normal", type, normal)
@@ -151,7 +154,8 @@ static func theme() -> Theme:
 	t.set_constant("outline_size", "PopupMenu", 0)
 
 	var field := button_style(WELL, Color(1, 1, 1, 0.12), 6)
-	var field_focus := button_style(WELL, GOLD, 6)
+	var field_focus := button_style(WELL, TEAL, 6)
+	field_focus.set_border_width_all(2)
 	t.set_stylebox("normal", "LineEdit", field)
 	t.set_stylebox("focus", "LineEdit", field_focus)
 	t.set_color("font_color", "LineEdit", INK)
@@ -203,6 +207,22 @@ static func theme() -> Theme:
 	t.set_font_size("font_size", "ChoiceButton", 19)
 	_theme = t
 	return t
+
+
+## A shortcut lives in the corner so the action itself always has a
+## plain-language label. It never takes the mouse away from the button.
+static func keycap() -> Label:
+	var label := caption("", Color("edcf9b"), 13)
+	label.add_theme_font_override("font", bold_font())
+	var key := panel_style(Color("071016e6"), Color("516067b0"), 3, 1, 0)
+	key.set_content_margin_all(1)
+	key.content_margin_left = 4
+	key.content_margin_right = 4
+	label.add_theme_stylebox_override("normal", key)
+	label.position = Vector2(3, 3)
+	label.custom_minimum_size.x = 18
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return label
 
 
 ## Small keycap badge text like "[i]".
@@ -259,6 +279,36 @@ static func section(text: String) -> Label:
 	return label
 
 
+## An illustration with a shaded reading area on the left.
+static func illustration(cover: PanelContainer, art: Texture2D, inset: int, light: Material = null) -> VBoxContainer:
+	var scene := TextureRect.new()
+	scene.texture = art
+	scene.material = light
+	scene.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scene.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	scene.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	cover.add_child(scene)
+	var shade := GradientTexture2D.new()
+	shade.width = 512
+	shade.height = 2
+	shade.gradient = Gradient.new()
+	shade.gradient.colors = PackedColorArray([Color("040c14ee"), Color("061220ba"), Color("06122000")])
+	shade.gradient.offsets = PackedFloat32Array([0, 0.36, 0.64])
+	var veil := TextureRect.new()
+	veil.texture = shade
+	veil.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	cover.add_child(veil)
+	var padding := MarginContainer.new()
+	padding.add_theme_constant_override("margin_left", inset)
+	cover.add_child(padding)
+	var copy := VBoxContainer.new()
+	copy.alignment = BoxContainer.ALIGNMENT_CENTER
+	copy.add_theme_constant_override("separation", 11)
+	padding.add_child(copy)
+	return copy
+
+
 static func icon_button(button: Button, asset: String, width := 28) -> void:
 	button.icon = TileResolver.shared().texture(asset)
 	button.add_theme_constant_override("icon_max_width", width)
@@ -269,16 +319,38 @@ static func icon_button(button: Button, asset: String, width := 28) -> void:
 ## Keep the preview on the opposite side of the pointer from the footer
 ## and within the screen, even for a long player-given name.
 class DragAnchor extends Control:
+	var footer_top := INF
+
 	func _process(_delta: float) -> void:
 		var panel := get_child(0) as Control
 		var view := get_viewport_rect().size
 		var p := global_position
 		panel.position.x = 20 if p.x + panel.size.x + 24.0 < view.x else -panel.size.x - 20
 		panel.position.y = 16 if p.y < view.y * 0.67 else -panel.size.y - 22
+		if p.y > view.y - 115:
+			panel.position.y = minf(footer_top, view.y - 126) - panel.size.y - p.y
 
 
-## A single, legible drag ghost for the pack, gear, floor and shortcuts.
-static func drag_preview(item: Dictionary, state: GameState, count := 1, title := "") -> Control:
+## In the inventory, the title and stack count move to the header. A small
+## copy follows the cursor without a card covering nearby drop targets.
+static func pack_drag(item: Dictionary, state: GameState) -> Control:
+	var anchor := Control.new()
+	anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var art := TextureRect.new()
+	art.texture = ItemText.icon(item, state)
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	art.size = Vector2(32, 32)
+	art.position = Vector2(10, -32)
+	art.modulate.a = 0.82
+	anchor.add_child(art)
+	return anchor
+
+
+## The board and containers have room for a floating caption.
+static func drag_preview(item: Dictionary, state: GameState, count := 1, title := "") -> DragAnchor:
 	var preview := PanelContainer.new()
 	preview.theme = theme()
 	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE

@@ -21,11 +21,14 @@ func run() -> void:
 		if index >= 0:
 			await drag_between(tile.get_global_rect().get_center(), pack.quick_bar.buttons[index].get_global_rect().get_center())
 			await _settle()
+			expect(pack.selected == tile.item and tile.is_selected, "dragging to Quick Items also selects the dragged wand")
 	await screenshot("quiver-and-wands")
 	await click_control(pack.get_meta("safe_focus"))
 	await _settle()
 	if not expect(bar.buttons[0].get_meta("verb") == "fire" and bar.buttons[3].get_meta("verb") == "zap" and bar.buttons[4].get_meta("verb") == "zap", "ready to fire or zap"):
 		return
+	expect(not "aim" in bar.buttons[4].tooltip_text and "aim" in bar.buttons[3].tooltip_text, "only the digging wand advertises aim")
+	expect(not ItemActions.undirected_wand({"publicClass": "wand", "semanticKnown": false, "semanticName": "light"}), "no hint based on unconfirmed names")
 	await _aim(4, Vector2i.RIGHT, false, "light")
 	if not expect(game.state.map.hero == hero and game.state.status.turn() == turn + 1, "light uses one turn and ignores the direction"):
 		return

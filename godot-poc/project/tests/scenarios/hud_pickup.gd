@@ -29,6 +29,10 @@ func run() -> void:
 	expect(get_viewport().get_visible_rect().encloses(rect) and not rect.intersects(game.hud.minimap.get_global_rect()) and not rect.intersects(dock._rail.get_global_rect()), "list fits between the controls")
 	peek._scroll.ensure_control_visible(source)
 	await _settle()
+	# A reader can pause, then drag from the same place. The former
+	# five-second deadline made that gesture pan the map instead.
+	await get_tree().create_timer(5.2).timeout
+	expect(peek.visible and source.is_visible_in_tree(), "the loot list stays actionable without a timer")
 	await screenshot("at-your-feet")
 	await drag_between(_center(source), game.world.screen_of_cell(start))
 	await _settle()

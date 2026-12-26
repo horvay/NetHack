@@ -58,6 +58,7 @@ func run() -> void:
 	if not expect(game.dialogs.active == screen and screen.selected_slot == "armor.body", "the original body slot stays selected through the change"):
 		return
 	await get_tree().create_timer(0.4).timeout
+	expect(screen.gear._info.text == "Armor 1 → 5\nWeaker", "the comparison includes putting the cloak back on, got " + screen.gear._info.text)
 	await screenshot("swapped")
 	# Drag the splint mail from the pack strip onto the hero: it goes back
 	# into the body-armor slot, under the cloak again.
@@ -68,12 +69,19 @@ func run() -> void:
 			splint_chip = chip
 	if expect(splint_chip != null, "the pack strip offers the splint mail"):
 		expect(doll.gear.best_slot(_item("splint mail")) == "armor.body", "its slot is the body armor")
-		await drag_between(splint_chip.get_global_rect().get_center(), doll.gear.portrait.get_global_rect().get_center(), "dragging-onto-hero")
+		var target := doll.gear.portrait.get_global_rect().get_center()
+		await drag_to(splint_chip.get_global_rect().get_center(), target)
+		await screenshot("dragging-onto-hero")
+		expect(doll.gear._info.text.begins_with("Armor class 5") and "Weaker" not in doll.gear._info.text, "the hero shows current armor during the reverse drag")
+		await release_drag(target)
 		var until := Time.get_ticks_msec() + 40000
 		while Time.get_ticks_msec() < until and not (_worn("splint mail") and _worn("cloak") and not _worn("leather armor")):
 			await get_tree().process_frame
 		await wait_for_command_prompt()
 		expect(_worn("splint mail") and _worn("cloak") and not _worn("leather armor"), "dropping it on the hero put the splint mail back on, cloak on top")
+		await get_tree().create_timer(0.25).timeout
+		expect(doll.gear._info.text == "Armor 5 → 1\nImproved", "restoring the original outfit shows the total improvement, got " + doll.gear._info.text)
+		await screenshot("restored-armor", 0.14)
 	if game.dialogs.active is EquipmentScreen:
 		await press(KEY_ESCAPE)
 

@@ -14,6 +14,9 @@ const DEAD_PID := 999999
 
 
 func run() -> void:
+	var missing := EndScreen.start_error_text(1, ["Unable to open SYSCF_FILE.", ""])
+	expect("playground/sysconf" in missing and "same hero" not in missing, "a missing data file is identified")
+	expect("same hero" in EndScreen.start_error_text(1, ["Game already in progress"]), "startup lock advice is preserved")
 	await start_fixture(NAME + "-Val-Hum-Fem-Law", "stairs/down-on-hero")
 	await press(KEY_ESCAPE)
 	await type_text(">")
@@ -101,6 +104,8 @@ func run() -> void:
 	await get_tree().create_timer(0.5).timeout
 	var recover := _title_button("Recover " + NAME)
 	expect(recover != null, "the title offers Recover %s (%s)" % [NAME, _title_texts()])
+	var last_crash := SaveCatalog.when(int(catalog.checkpoints()[0].modified))
+	expect(recover != null and recover.get_children().any(func(child: Node) -> bool: return child is Label and child.text == last_crash), "newest checkpoint date beside the hero’s name")
 	expect(_title_button("Crashed runs") != null, "and Crashed runs")
 	await screenshot("title-with-crash")
 

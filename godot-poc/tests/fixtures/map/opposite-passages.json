@@ -1,0 +1,35 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "map/opposite-passages",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": {
+    "placement": "current"
+  },
+  "level": {
+    "safeAreaAroundHero": 10,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": {
+        "dx": -10,
+        "dy": -2
+      },
+      "rows": [
+        "                   ",
+        "      :            ",
+        "      :::::###:::  ",
+        "                   ",
+        "                   "
+      ]
+    }
+  },
+  "ground": [],
+  "monsters": [],
+  "inventory": [],
+  "expectedPublicFacts": {
+    "mapAffordances": [
+      "two passages"
+    ]
+  }
+}

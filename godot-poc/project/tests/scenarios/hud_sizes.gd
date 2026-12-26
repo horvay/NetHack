@@ -65,4 +65,8 @@ func _check(width: int) -> void:
 	note("width %d, dock %d, gap left %d, right %d" % [width, roundi(dock.size.x), roundi(banner.position.x - hero.end.x), roundi(map.position.x - banner.end.x)])
 	expect(view.encloses(dock) and view.encloses(hero) and view.encloses(map), "HUD inside %s" % width)
 	expect(not hero.intersects(banner) and not map.intersects(banner), "no overlap with the direction banner at %s" % width)
+	var actor := game.world.screen_of_cell(game.state.map.hero)
+	var unit := WorldView.TILE * game.world.camera.zoom.x
+	var compass := Rect2(actor - Vector2.ONE * 1.5 * unit, Vector2.ONE * unit * 3)
+	expect(not compass.intersects(banner), "hero and all eight directions are unobstructed at %s" % width)
 	expect(hud.action_bar._buttons.cast.visible and hud.action_bar._buttons.wait.visible and hud.action_bar._buttons.commands.visible and hud.action_bar._buttons.menu.visible, "essential actions at %s" % width)

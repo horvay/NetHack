@@ -21,6 +21,8 @@ var _load_label: Label
 var _amounts := {}
 var _can_split := false
 var _instructions := ""
+var _row_focus: VBoxContainer
+var _row_index := 0
 var _row_capacity := 5
 var _classic_button: Button
 var _status: Label
@@ -67,14 +69,9 @@ func setup(game_screen: GameScreen, p_container: Dictionary, snapshot: Dictionar
 	var name := str(container.get("displayName", "container"))
 	var heading := "Pick up and drop" if source == "ground" else name.substr(0, 1).to_upper() + name.substr(1)
 	set_title(heading)
-	_instructions = "Drag across or double-click to move. Click to select several stacks."
 	# Older cores only understand whole stacks and silently ignore extra
 	# fields. Offer counts only when the snapshot advertises support.
 	_can_split = source == "ground" or snapshot.get("supportsItemCounts", false)
-	if _can_split:
-		_instructions += " Use − and + to split a stack."
-	else:
-		_instructions += " Use the Loot menu for smaller amounts."
 	var panes := HBoxContainer.new()
 	panes.add_theme_constant_override("separation", 18)
 	panes.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -101,6 +98,8 @@ func setup(game_screen: GameScreen, p_container: Dictionary, snapshot: Dictionar
 	resized.connect(_fit)
 	screen.state.container_contents.connect(_on_contents)
 	screen.state.inventory_changed.connect(_on_world_changed)
+	# Dropping a heavy load can change capacity after the last item row.
+	screen.state.status_changed.connect(_refresh_load)
 	screen.state.pile_changed.connect(func(_cell: Vector2i) -> void: _on_world_changed())
 	screen.state.direct_result.connect(_on_result)
 	screen.state.request_changed.connect(func(_r: Dictionary) -> void: _next())
@@ -116,6 +115,36 @@ func setup(game_screen: GameScreen, p_container: Dictionary, snapshot: Dictionar
 func _ready() -> void:
 	super()
 	_fit()
+	get_viewport().gui_focus_changed.connect(_focus_hints)
+	var pad := screen.get_node_or_null("GamepadRouter") as GamepadRouter
+	if pad:
+		pad.pad_mode_changed.connect(func(_pad: bool) -> void: _focus_hints(get_viewport().gui_get_focus_owner()))
+	if GamepadRouter.active:
+		_row_focus = _left
+	_focus_hints(null)
+
+
+func _focus_hints(focused: Control) -> void:
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
+	var text := "Drag or double-click to move. Click to select."
+	if not _can_split:
+		text += " Use the Loot menu for smaller amounts."
+	if GamepadRouter.active:
+		text = "D-pad  Browse    ·    A  Choose"
+		if focused is ItemRow and focused.get_parent() in [_left, _right]:
+			_row_focus = focused.get_parent()
+			_row_index = focused.get_index()
+			var taking := _row_focus == _left
+			var verb := _verb_out() if taking else _verb_in()
+			var marked := _selected_out if taking else _selected_in
+			var selection := marked if marked.has(int(focused.item.objectId)) else {}
+			text = "D-pad  Browse    ·    A  Select    ·    X  " + _move_label(verb, selection)
+			if focused.quantity_spin.visible:
+				text += "    ·    LB −   RB +   Amount"
+	if _status.text == _instructions or _status.text.is_empty():
+		_status.text = text
+	_instructions = text
 
 
 func _fit() -> void:
@@ -136,14 +165,10 @@ func _pane(parent: HBoxContainer, title: String, drops: String) -> VBoxContainer
 	column.add_child(heading)
 	var art := TextureRect.new()
 	art.custom_minimum_size = Vector2(34, 34)
-	var icon := "sack"
-	if drops == IN:
-		if source == "ground":
-			icon = "pickup-action-icon"
-		else:
-			var name := str(container.get("displayName", "")).to_lower()
-			icon = "sack" if name.contains("bag") or name.contains("sack") else "chest"
-	art.texture = TileResolver.shared().texture(icon)
+	if drops == IN and source != "ground":
+		art.texture = ItemText.icon(container, screen.state)
+	else:
+		art.texture = TileResolver.shared().texture("pickup-action-icon" if drops == IN else "sack")
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -165,6 +190,7 @@ func _pane(parent: HBoxContainer, title: String, drops: String) -> VBoxContainer
 	column.add_child(frame)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
 	scroll.set_drag_forwarding(Callable(), _can_drop.bind(drops), _drop)
 	frame.add_child(scroll)
 	var list := VBoxContainer.new()
@@ -219,12 +245,16 @@ func _render() -> void:
 		_render_now.call_deferred()
 
 
+func _refresh_load() -> void:
+	_load_label.text = screen.state.status.encumbrance()
+
+
 func _render_now() -> void:
 	_render_queued = false
 	if not is_instance_valid(self) or is_queued_for_deletion():
 		return
 	renders += 1
-	_load_label.text = screen.state.status.encumbrance()
+	_refresh_load()
 	_fill(_left, contents, _selected_out, OUT)
 	# (A carried container isn't offered for putting into itself.)
 	var box_id := int(container.get("objectId", -1)) if source == "container" else -1
@@ -234,11 +264,19 @@ func _render_now() -> void:
 		return int(i.get("objectId", 0)) != box_id and not (ItemText.is_worn_gear(i) if source == "container" else ItemText.is_worn(i)))
 	_fill(_right, offered, _selected_in, IN)
 	if contents.is_empty():
-		_empty(_left, "Drag here to drop an item." if source == "ground" else "Drag an item here to put it inside.")
+		_empty(_left, GamepadRouter.hint("Drag here to drop an item." if source == "ground" else "Drag an item here to put it inside.", "Nothing here."))
 	if offered.is_empty():
 		var carrying := screen.state.inventory.any(func(i: Dictionary) -> bool: return int(i.get("objectId", 0)) != box_id)
-		_empty(_right, "Remove equipped gear to move it." if carrying else "Drag an item here to take it.")
+		_empty(_right, "Remove equipped gear to move it." if carrying else GamepadRouter.hint("Drag an item here to take it.", "Empty pack."))
 	_refresh_actions()
+	# The native turn rebuilds all rows. Stay in the same pane so the
+	# next press can never send the item straight back.
+	if GamepadRouter.active and _row_focus and not _busy and is_visible_in_tree():
+		var row := _row_focus.get_child(mini(_row_index, _row_focus.get_child_count() - 1))
+		if row is ItemRow:
+			row.grab_focus()
+		else:
+			get_meta("safe_focus").grab_focus()
 
 
 func _empty(list: VBoxContainer, hint: String) -> void:
@@ -255,6 +293,13 @@ func _refresh_actions() -> void:
 	_classic_button.disabled = _busy or (source == "ground" and contents.is_empty())
 	_move_out.text = _move_label(_verb_out(), _selected_out)
 	_move_in.text = _move_label(_verb_in(), _selected_in)
+	# X can move the focused row directly. These two footer buttons
+	# operate on the checked rows in their respective panes.
+	if GamepadRouter.active:
+		if _selected_out.is_empty():
+			_move_out.text = "Pick up marked" if source == "ground" else "Take marked"
+		if _selected_in.is_empty():
+			_move_in.text = "Drop marked" if source == "ground" else "Store marked"
 	_count_heading(OUT, _right, _selected_in)
 	_count_heading(IN, _left, _selected_out)
 	if _status.text.is_empty():
@@ -317,12 +362,21 @@ func _fill(list: VBoxContainer, items: Array, selected: Dictionary, direction: S
 					_amounts.erase(id)
 				selected[id] = true
 				row.selected = true
-				_refresh_actions())
+				_refresh_actions()
+				if row.has_focus():
+					_focus_hints(row))
 		row.pressed.connect(func() -> void:
 			if not _busy:
 				_toggle(row, selected, id))
 		row.set_drag_forwarding(_drag_rows.bind(item, direction, id, selected), _can_drop.bind(_other(direction)), _drop)
 		row.gui_input.connect(func(event: InputEvent) -> void:
+			if event is InputEventJoypadButton and event.pressed and not _busy:
+				if event.button_index == JOY_BUTTON_X:
+					_transfer(direction, selected.keys() if selected.has(id) else [id])
+					row.accept_event()
+				elif row.quantity_spin.visible and event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+					row.quantity_spin.value += -1 if event.button_index == JOY_BUTTON_LEFT_SHOULDER else 1
+					row.accept_event()
 			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.double_click and event.pressed and not _busy:
 				_transfer(direction, [id])
 				row.accept_event())
@@ -336,6 +390,8 @@ func _toggle(row: ItemRow, selected: Dictionary, id: int) -> void:
 		selected[id] = true
 	row.selected = selected.has(id)
 	_refresh_actions()
+	if row.has_focus():
+		_focus_hints(row)
 
 
 func _other(direction: String) -> String:

@@ -1,0 +1,50 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "ground/fresh-loot",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": {
+    "placement": "current"
+  },
+  "level": {
+    "safeAreaAroundHero": 2,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "terrain": [
+      {
+        "at": "east",
+        "type": "floor"
+      }
+    ]
+  },
+  "ground": [
+    {
+      "at": "east",
+      "object": {
+        "typeId": "DAGGER",
+        "quantity": 5,
+        "appearanceKnown": false
+      }
+    },
+    {
+      "at": "east",
+      "object": {
+        "typeId": "ARROW",
+        "quantity": 11
+      }
+    },
+    {
+      "at": "east",
+      "object": {
+        "typeId": "APPLE"
+      }
+    }
+  ],
+  "monsters": [],
+  "inventory": [],
+  "expectedPublicFacts": {
+    "messages": [
+      "three stacks on arrival, including the daggers revealed by NetHack"
+    ]
+  }
+}

@@ -22,7 +22,7 @@ const COMMANDS := [
 	{"id": "rub", "label": "Rub", "cat": "Items", "key": "#rub", "keys": "#rub\n", "aliases": "lamp touchstone"},
 	{"id": "tip", "label": "Tip a container", "cat": "Items", "key": "#tip", "keys": "#tip\n", "aliases": "empty container"},
 	{"id": "force", "label": "Force a lock", "cat": "Items", "key": "#force", "keys": "#force\n", "aliases": "box chest lock"},
-	{"id": "name", "label": "Name / call", "cat": "Items", "key": "#name", "keys": "#name\n", "aliases": "call type label"},
+	{"id": "name", "label": "Name / call", "cat": "Items", "key": "#name", "keys": "#name\n", "aliases": "call type label rename pet kitten cat dog puppy companion horse pony"},
 	{"id": "adjust", "label": "Adjust letters", "cat": "Items", "key": "#adjust", "keys": "#adjust\n", "aliases": "reorder inventory letters"},
 	{"id": "engrave", "label": "Engrave", "cat": "Items", "key": "E", "keys": "E", "aliases": "write elbereth dust"},
 	{"id": "equipment", "label": "Equipment", "cat": "Equipment", "key": "", "ui": "equipment", "aliases": "gear paper doll worn"},

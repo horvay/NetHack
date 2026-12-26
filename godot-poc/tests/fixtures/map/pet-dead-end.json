@@ -1,0 +1,26 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "map/pet-dead-end",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 10,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -7, "dy": -1 },
+      "rows": [
+        "------   ",
+        "|.<...#: ",
+        "------   "
+      ]
+    }
+  },
+  "ground": [],
+  "monsters": [
+    { "at": "west", "typeId": "KITTEN", "attitude": "tame", "asleep": false }
+  ],
+  "inventory": [],
+  "expectedPublicFacts": { "mapAffordances": ["dead end", "kitten west"] }
+}

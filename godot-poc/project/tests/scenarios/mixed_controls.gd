@@ -17,6 +17,7 @@ func run() -> void:
 	if not expect(_counting(23), "the banner shows the pending keyboard count"):
 		await screenshot("pending")
 		return
+	expect(not bar.quick.buttons[0].has_node("Shortcut"), "a pending count hides quick item keys")
 	await screenshot("repeat-23")
 	await press(KEY_BACKSPACE)
 	await _settle()
@@ -36,12 +37,14 @@ func run() -> void:
 		return
 	expect(game.dialogs.banner_chips.get_child(-1).text == "Cancel  B", "the count shows how to cancel with a controller")
 	expect(not game.hud.inspector.visible, "no movement preview while entering a count")
+	expect(not bar.quick.buttons[2].has_node("QuickGroup"), "no LT badge until the count is cleared")
 	await screenshot("devices-switched")
 	mark()
 	await _pad(JOY_BUTTON_B)
 	await wait_for_command_prompt(4.0)
 	await _settle()
 	expect(game.input_router.manual_count == -1 and game.input_router.can_use_map_actions() and not game.dialogs.banner.visible and game.state.status.turn() == start, "B cancels without a turn")
+	expect(bar.quick.buttons[2].has_node("QuickGroup"), "LT returns after B cancels a count")
 	await type_text("2")
 	await _settle()
 	mark()

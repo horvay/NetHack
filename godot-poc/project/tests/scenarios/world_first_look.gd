@@ -52,6 +52,12 @@ func run() -> void:
 		await wait_for_command_prompt()
 		note("ran %s -> %s" % [hero, game.state.map.hero])
 		expect(game.state.map.hero.x < hero.x - 1, "the hero ran more than one step west")
+		expect(game.input_router.move_mode == "walk" and bar.mode_button.text == "Walk", "running returns to Walk")
+		hero = game.state.map.hero
+		mark()
+		await click_cell(hero + Vector2i.RIGHT)
+		await wait_for_command_prompt()
+		expect(game.state.map.hero == hero + Vector2i.RIGHT, "the next click walks just one square")
 	await click_control(bar.mode_button)
 	await click_control(game.dialogs.active.buttons.walk)
 	expect(game.input_router.move_mode == "walk", "choose Walk without cycling through Fight")
@@ -126,4 +132,5 @@ func run() -> void:
 	await get_tree().create_timer(0.4).timeout
 	var card_text := " ".join(game.hud.inspector.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text))
 	expect(card_text.contains("a bag") and not card_text.contains("holding"), "the hover card says a bag (%s)" % card_text)
+	expect(game.hud.inspector.title.text == "Pile · 4 stacks", "the heading describes the whole pile once")
 	await screenshot("pile", 0.4)

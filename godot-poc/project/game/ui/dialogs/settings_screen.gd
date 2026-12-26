@@ -105,15 +105,30 @@ func _show_page(key: String) -> void:
 
 
 func _play(list: VBoxContainer) -> void:
+	list.add_theme_constant_override("separation", 7)
 	list.add_child(UiTheme.section("While you play"))
 	list.add_child(_toggle("Ask before dangerous actions", settings.confirm_dangerous, func(on: bool) -> void: settings.confirm_dangerous = on))
+	var tips := _toggle("First-time picture hints", settings.exploration_tips, func(on: bool) -> void: settings.exploration_tips = on)
+	var reset_tips := Button.new()
+	reset_tips.text = "Show again"
+	reset_tips.tooltip_text = "Show hints again the next time you get stuck"
+	reset_tips.disabled = settings.seen_tips.is_empty()
+	reset_tips.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	reset_tips.pressed.connect(func() -> void:
+		settings.seen_tips = PackedStringArray()
+		(tips.get_child(-1) as CheckButton).button_pressed = true
+		reset_tips.disabled = true)
+	tips.add_child(reset_tips)
+	tips.move_child(reset_tips, 1)
+	list.add_child(tips)
 	list.add_child(_choice("Locked-door suggestions", [["full", "Always"], ["essential", "With a key"], ["off", "Off"]], settings.contextual_prompts,
 		func(v: String) -> void: settings.contextual_prompts = v))
 	list.add_child(HSeparator.new())
 	list.add_child(UiTheme.section("Starting with your next game"))
-	list.add_child(_choice("Autopickup", [["gold", "Gold only"], ["all", "Useful items"], ["everything", "Everything"], ["off", "Off"]], settings.autopickup,
-		func(v: String) -> void: settings.autopickup = v))
-	list.add_child(_description("Useful items include gold, scrolls, potions, wands, rings, amulets and spellbooks."))
+	var pickup := _choice("Autopickup", [["gold", "Gold only"], ["all", "Useful items"], ["everything", "Everything"], ["off", "Off"]], settings.autopickup,
+		func(v: String) -> void: settings.autopickup = v)
+	pickup.get_child(2).tooltip_text = "Gold, scrolls, potions, wands, rings, amulets and spellbooks"
+	list.add_child(pickup)
 	list.add_child(_choice("Movement keys", [["classic", "Arrows & hjkl"], ["numpad", "Number pad"]], "numpad" if settings.number_pad else "classic",
 		func(v: String) -> void: settings.number_pad = v == "numpad"))
 	list.add_child(_toggle("Space waits a turn", settings.rest_on_space, func(on: bool) -> void: settings.rest_on_space = on))
@@ -125,7 +140,7 @@ func _display(list: VBoxContainer) -> void:
 		settings.ui_scale = v / 100.0
 		if App.instance:
 			App.instance.apply_ui_scale()))
-	list.add_child(_slider("Default zoom", 0, WorldView.ZOOMS.size() - 1, settings.default_zoom, func(v: float) -> void:
+	list.add_child(_slider("Default zoom", -1, WorldView.ZOOMS.size() - 1, settings.default_zoom, func(v: float) -> void:
 		settings.default_zoom = int(v)
 		if screen:
 			screen.world.set_zoom_index(int(v)), true))
@@ -299,7 +314,10 @@ func _slider(label_text: String, low: int, high: int, current: int, on_change: C
 		track.content_margin_bottom = 4
 		slider.add_theme_stylebox_override(kind, track)
 	var show_value := func(v: float) -> void:
-		value_label.text = ("%s×" % WorldView.ZOOMS[int(v)]) if zoom else "%d%%" % int(v)
+		if zoom:
+			value_label.text = "Auto" if v < 0 else "%s×" % WorldView.ZOOMS[int(v)]
+		else:
+			value_label.text = "%d%%" % int(v)
 	show_value.call(current)
 	slider.value_changed.connect(show_value)
 	slider.value_changed.connect(on_change)
@@ -311,7 +329,9 @@ func _slider(label_text: String, low: int, high: int, current: int, on_change: C
 ## Which music take plays, and (in the repo checkout) a button that lists it
 ## for regeneration and plays another.
 func _now_playing(music: MusicDirector) -> Control:
+	var tracks := VBoxContainer.new()
 	var row := _row("Now playing")
+	tracks.add_child(row)
 	var label := Label.new()
 	label.name = "NowPlaying"
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -328,6 +348,15 @@ func _now_playing(music: MusicDirector) -> Control:
 	music.take_started.connect(show)
 	label.tree_exiting.connect(func() -> void: music.take_started.disconnect(show))
 	if music.can_reject():
+		var previous := _row("Last rejected")
+		var old_take := UiTheme.caption("", UiTheme.INK_DIM, 18)
+		old_take.name = "LastRejected"
+		old_take.clip_text = true
+		old_take.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		old_take.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		previous.add_child(old_take)
+		previous.hide()
+		tracks.add_child(previous)
 		var reject := Button.new()
 		reject.name = "RejectTake"
 		reject.text = "Reject this take"
@@ -335,10 +364,12 @@ func _now_playing(music: MusicDirector) -> Control:
 		reject.tooltip_text = "Lists it in asset-generation/outputs/music/rejected.txt and plays another."
 		reject.pressed.connect(func() -> void:
 			var stem := music.reject_take()
-			if stem != "" and screen:
-				screen.hud.feed.flash_notice("Rejected %s." % stem))
+			if not stem.is_empty():
+				old_take.text = stem
+				old_take.tooltip_text = stem
+				previous.show())
 		row.add_child(reject)
-	return row
+	return tracks
 
 
 func _refresh_world() -> void:

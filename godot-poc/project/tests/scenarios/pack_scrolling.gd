@@ -25,6 +25,7 @@ func run() -> void:
 	var from := pack._slots[0].get_global_rect().get_center()
 	var to := Vector2(from.x, area.end.y - 12.0)
 	await screenshot("top")
+	expect(pack._pack.scroll_vertical == 0 and area.encloses(pack._slots[0].get_global_rect()), "all of the initial selection is visible")
 	await drag_to(from, to)
 	await _wait_scroll(pack, true)
 	await screenshot("holding-at-bottom")

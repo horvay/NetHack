@@ -30,6 +30,7 @@ func run() -> void:
 	if not expect(_row_is(id) and pack.selected_slot == "armor.shield", "A goes straight to the shield, ready to inspect"):
 		await screenshot("open-slot")
 		return
+	expect("A  Inspect" in pack._status.text, "a worn row opens the item")
 	await screenshot("shield")
 	await press_pad(JOY_BUTTON_B)
 	if not expect(shield.has_focus() and game.dialogs.active == pack, "B returns to the same slot"):
@@ -49,12 +50,15 @@ func run() -> void:
 	await press_pad(JOY_BUTTON_A)
 	if not expect(_row_is(id), "an empty slot offers the matching shield from the pack"):
 		return
+	expect("A  Equip" in pack._status.text and "B  Back" in pack._status.text, "the previous result leaves room for the new controls")
 	await screenshot("replace")
 	mark()
 	await press_pad(JOY_BUTTON_A)
 	await wait_for_command_prompt()
 	if not expect(shield.has_focus() and pack.gear.item_in("armor.shield").get("objectId") == id, "the same shield is back on"):
 		return
+	var ring := shield.get_theme_stylebox("focus") as StyleBoxFlat
+	expect(ring.border_color == UiTheme.TEAL and ring.border_width_top >= 3, "focus stays visible against equipped gold")
 	await screenshot("equipped")
 	await press_pad(JOY_BUTTON_A)
 	await press_pad(JOY_BUTTON_A)

@@ -202,9 +202,14 @@ func settle_camera() -> void:
 	var last := Vector2(INF, INF)
 	for i in 120:
 		var now := game.world.camera.get_screen_center_position()
-		if now.distance_to(last) < 0.05:
+		# The first steps of a travel replay can be motionless from
+		# the camera's point of view. Let the hero reach the last cell
+		# before we use the camera to aim at the next door.
+		var hero := game.world.actors.hero_node()
+		var arrived := hero == null or hero.position.is_equal_approx(ActorLayer.cell_center(game.state.map.hero))
+		if arrived and now.distance_to(last) < 0.05:
 			return
-		last = now
+		last = now if arrived else Vector2.INF
 		await get_tree().process_frame
 
 

@@ -49,6 +49,31 @@ func run() -> void:
 			label.position = origin + Vector2(12, 326)
 			sheet.add_child(label)
 		await screenshot("portraits-%02d" % (page + 1), 0.3)
+	# Check face placement for every role at the compact Gear board crop.
+	sheet.queue_free()
+	var medallions := GridContainer.new()
+	medallions.columns = 9
+	medallions.set_anchors_preset(Control.PRESET_CENTER)
+	medallions.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	medallions.grow_vertical = Control.GROW_DIRECTION_BOTH
+	add_child(medallions)
+	for id in names:
+		var portrait := TextureRect.new()
+		portrait.texture = resolver.portrait(id)
+		portrait.custom_minimum_size = Vector2.ONE * 166
+		portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		portrait.material = HeroPortrait.medallion(id)
+		medallions.add_child(portrait)
+	await screenshot("gear-medallions", 0.3)
+	for i in names.size():
+		var portrait := medallions.get_child(i) as TextureRect
+		portrait.material = null
+		var bust := HeroPortrait.bust(names[i], portrait.texture)
+		expect(Rect2(Vector2.ZERO, portrait.texture.get_size()).encloses(bust.region), "crop stays inside " + names[i])
+		portrait.texture = bust
+	await screenshot("hero-cards", 0.3)
 
 
 func _backgrounds(sheet: Control) -> void:

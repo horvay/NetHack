@@ -58,6 +58,25 @@ func apply(event: Dictionary) -> bool:
 	return false
 
 
+## NetHack may defer the regular status line while traveling. A command
+## boundary carries its current turn if the player enabled the clock.
+func sync_turn(value: int) -> bool:
+	if value == turn():
+		return false
+	values[Field.TIME] = str(value)
+	revision += 1
+	return true
+
+
+## A direction prompt may interrupt a cast before the status flush.
+func sync_power(value: int) -> bool:
+	if value == energy():
+		return false
+	values[Field.ENE] = str(value)
+	revision += 1
+	return true
+
+
 func text(field: int) -> String:
 	var value := str(values.get(field, ""))
 	if field == Field.GOLD:

@@ -13,11 +13,17 @@ var portrait := HeroPortrait.new()
 var role_title := UiTheme.section("")
 var role_blurb := UiTheme.caption("", UiTheme.INK, 21)
 var role_meta := UiTheme.caption("", UiTheme.TEAL, 18)
+var _gear := HBoxContainer.new()
+var _gear_icons: Array[TextureRect] = []
+var _gear_names: Array[Label] = []
+var _gear_join := UiTheme.caption("", UiTheme.GOLD, 18)
 var name_field := LineEdit.new()
 var seed_field := LineEdit.new()
 var warning := UiTheme.caption("", UiTheme.WARN)
 var begin := Button.new()
+var _start_key := UiTheme.keycap()
 var back := Button.new()
+var _role_heading := UiTheme.section("Role")
 var _role_buttons := {}
 var _choices := {}
 var _margin := MarginContainer.new()
@@ -49,7 +55,6 @@ func setup(p_app: App) -> void:
 	_outer.add_child(header)
 	_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_heading)
-	back.text = "Back"
 	back.custom_minimum_size = Vector2(110, 42)
 	back.pressed.connect(app.show_title)
 	header.add_child(back)
@@ -60,24 +65,26 @@ func setup(p_app: App) -> void:
 	_build_portrait()
 	_row.add_child(_right)
 	_build_fields()
+	_device_hints(GamepadRouter.active)
 	root.resized.connect(_layout)
 	_layout()
 	_refresh()
-	begin.grab_focus.call_deferred()
+	var initial: Button = _role_buttons[selection.role] if GamepadRouter.active else begin
+	initial.grab_focus.call_deferred()
 
 
 func _build_roles() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 12)
 	_left.add_child(box)
-	box.add_child(UiTheme.section("Role"))
+	box.add_child(_role_heading)
 	role_grid.columns = 2
 	role_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(role_grid)
 	for role in CharacterOptions.ROLE_ORDER:
 		var button := Button.new()
 		button.toggle_mode = true
-		button.tooltip_text = CharacterOptions.ROLES[role].blurb
+		button.draw.connect(_draw_chosen_role.bind(button))
 		button.pressed.connect(_pick.bind("role", role))
 		_role_buttons[role] = button
 		role_grid.add_child(button)
@@ -108,6 +115,36 @@ func _build_portrait() -> void:
 		label.add_theme_constant_override("outline_size", 4)
 		label.add_theme_color_override("font_outline_color", Color("030b10be"))
 		middle.add_child(label)
+	_gear.alignment = BoxContainer.ALIGNMENT_CENTER
+	_gear.add_theme_constant_override("separation", 7)
+	# Warm light behind thin dark bows and staves on the dungeon floor.
+	var glow := GradientTexture2D.new()
+	glow.fill = GradientTexture2D.FILL_RADIAL
+	glow.fill_from = Vector2(0.5, 0.5)
+	glow.fill_to = Vector2(1.0, 0.5)
+	glow.gradient = Gradient.new()
+	glow.gradient.colors = PackedColorArray([Color("edd7ae91"), Color("ebc98500")])
+	for i in 2:
+		if i == 1:
+			_gear.add_child(_gear_join)
+		var icon := TextureRect.new()
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.custom_minimum_size = Vector2(32, 32)
+		var lit := TextureRect.new()
+		lit.texture = glow
+		lit.custom_minimum_size = Vector2(38, 38)
+		lit.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_gear.add_child(lit)
+		lit.add_child(icon)
+		icon.size = icon.custom_minimum_size
+		icon.position = (lit.custom_minimum_size - icon.size) / 2.0
+		_gear_icons.append(icon)
+		var label := UiTheme.caption("", UiTheme.INK, 18)
+		_gear.add_child(label)
+		_gear_names.append(label)
+	middle.add_child(_gear)
 
 
 func _build_fields() -> void:
@@ -145,11 +182,28 @@ func _build_fields() -> void:
 	_fields.add_child(seed_field)
 	begin.name = "Begin"
 	begin.text = "Begin the descent"
+	_start_key.text = "Start"
+	_start_key.add_theme_font_size_override("font_size", 16)
+	begin.add_child(_start_key)
+	_start_key.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
 	UiTheme.icon_button(begin, "stairs-down-action-icon", 28)
 	UiTheme.accent_button(begin)
 	begin.add_theme_font_override("font", UiTheme.heading_font())
 	begin.pressed.connect(_begin)
 	_fields.add_child(begin)
+
+
+func _device_hints(pad: bool) -> void:
+	back.text = "Back  B" if pad else "Back"
+	_role_heading.text = "Role   ·   A  Select" if pad else "Role"
+	_start_key.visible = pad
+
+
+func _input(event: InputEvent) -> void:
+	if GamepadRouter.is_pad_input(event):
+		_device_hints(true)
+	elif (event is InputEventKey or event is InputEventMouseButton) and event.is_pressed():
+		_device_hints(false)
 
 
 func _choice_row(title: String, field: String, options: Dictionary) -> void:
@@ -191,7 +245,9 @@ func _layout() -> void:
 	role_title.add_theme_font_size_override("font_size", 29 if short else 39)
 	role_meta.add_theme_font_size_override("font_size", 17 if narrow else 20)
 	role_blurb.add_theme_font_size_override("font_size", 18 if narrow else 22)
-	role_blurb.custom_minimum_size.y = 99 if short else 132
+	role_blurb.custom_minimum_size.y = 40 if short else 58
+	for label in _gear_names:
+		label.add_theme_font_size_override("font_size", 16 if narrow else 19)
 	for button in role_grid.get_children():
 		button.add_theme_font_size_override("font_size", 16 if narrow else 20)
 		button.add_theme_constant_override("icon_max_width", 29 if narrow else 54)
@@ -211,13 +267,32 @@ func _layout() -> void:
 
 func _compact(button: Button, on: bool) -> void:
 	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		if not on and state in ["normal", "disabled"]:
+			button.remove_theme_stylebox_override(state)
+			continue
+		var style := UiTheme.theme().get_stylebox("pressed" if state == "hover_pressed" else state, "Button").duplicate() as StyleBoxFlat
 		if on:
-			var style := UiTheme.theme().get_stylebox("pressed" if state == "hover_pressed" else state, "Button").duplicate() as StyleBoxFlat
 			style.content_margin_left = 5
 			style.content_margin_right = 5
-			button.add_theme_stylebox_override(state, style)
-		else:
-			button.remove_theme_stylebox_override(state)
+		if state == "hover":
+			# Hover can land on another role when this screen opens.
+			# Reserve the teal outline for keyboard and controller focus.
+			style.border_color = Color("40545c")
+			style.bg_color = Color("243740")
+		elif state in ["pressed", "hover_pressed"]:
+			style.border_color = UiTheme.GOLD
+			style.border_width_left = 5
+			style.bg_color = Color("3e3321" if state == "pressed" else "554429")
+		button.add_theme_stylebox_override(state, style)
+
+
+func _draw_chosen_role(button: Button) -> void:
+	if not button.button_pressed:
+		return
+	var center := Vector2(button.size.x - 14, 14)
+	button.draw_circle(center, 8, UiTheme.GOLD, true, -1, true)
+	var tick := PackedVector2Array([center + Vector2(-4, 0), center + Vector2(-1, 3), center + Vector2(4, -3)])
+	button.draw_polyline(tick, Color("281c0d"), 2.3, true)
 
 
 func _pick(field: String, value: String) -> void:
@@ -241,17 +316,40 @@ func _refresh() -> void:
 	}
 	for field in _choices:
 		var group: Dictionary = _choices[field]
+		var playable: Array = allowed[field]
 		for key in group:
 			var button: Button = group[key]
-			button.disabled = not allowed[field].has(key)
+			var index := playable.find(key)
+			button.disabled = index < 0
+			button.focus_mode = Control.FOCUS_NONE if button.disabled else Control.FOCUS_ALL
+			# Skip unavailable races in the same row. Godot's nearest
+			# control across an empty gap can be the name field or Back.
+			button.focus_neighbor_left = button.get_path_to(group[playable[index - 1]]) if index > 0 else NodePath()
+			button.focus_neighbor_right = button.get_path_to(group[playable[index + 1]]) if index >= 0 and index + 1 < playable.size() else ^"."
 			button.tooltip_text = "Unavailable for this role and race" if button.disabled else ""
+			if field == "race" and not button.disabled:
+				button.tooltip_text = CharacterOptions.RACES[key].trait
+			if field == "align" and not button.disabled:
+				button.tooltip_text = "Alignment determines your god and which altars match your faith."
 			_selected(button, key == selection[field])
 	portrait.show_character(selection)
 	var role_info: Dictionary = CharacterOptions.ROLES[selection.role]
 	role_title.text = _role_label(selection)
 	role_meta.text = "Recommended for a first game" if selection.role == "Val" else "%s start" % role_info.difficulty
 	role_blurb.text = role_info.blurb
-	_form_note.text = "Your role and race determine which choices are available."
+	var gear := CharacterOptions.starting_gear(selection)
+	_gear_join.text = "or" if selection.role == "Bar" else " · "
+	for i in gear.size():
+		_gear_icons[i].texture = resolver.texture(gear[i])
+		var item := str(gear[i]).replace("-", " ")
+		if gear[i] == "two-handed-sword":
+			item = "two-handed sword"
+		elif gear[i] in ["pick-axe", "battle-axe"]:
+			item = gear[i]
+		elif gear[i] == "yumi":
+			item = "yumi (bow)"
+		_gear_names[i].text = ItemText.sentence(item)
+	_form_note.text = CharacterOptions.RACES[selection.race].trait
 	_check_name()
 
 
@@ -329,8 +427,11 @@ func _begin() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_B:
-		app.show_title()
+	if event is InputEventJoypadButton and event.pressed:
+		match event.button_index:
+			JOY_BUTTON_B: app.show_title()
+			JOY_BUTTON_START: _begin()
+			_: return
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_ENTER, KEY_KP_ENTER:

@@ -1,0 +1,24 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "container/hidden-box-trap",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 2,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none"
+  },
+  "ground": [
+    { "at": "hero", "object": {
+      "typeId": "LARGE_BOX",
+      "locked": true,
+      "trap": "armed",
+      "trapKnown": false,
+      "contents": [{ "typeId": "DAGGER" }]
+    } }
+  ],
+  "monsters": [],
+  "inventory": [{ "typeId": "TIN_OPENER" }],
+  "expectedPublicFacts": { "messages": ["large box"] }
+}

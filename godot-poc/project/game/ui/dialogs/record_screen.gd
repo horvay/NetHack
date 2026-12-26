@@ -10,6 +10,9 @@ extends DocumentCard
 
 var kind := ""  # "conduct", "chronicle", "lore"
 var entries: Array = []
+var _quest: Control
+var _legend: Control
+var _read: Button
 
 
 static func kind_of(lines: Array) -> String:
@@ -42,8 +45,18 @@ func setup(lines: Array, p_kind: String, hero := {}) -> void:
 			card_width = 860.0
 			set_title("The Oracle", str(lines[0].get("text", "")).strip_edges())
 			_parchment(lines.slice(1))
-	var close_button := add_footer_button("Continue  Esc" if kind in ["lore", "oracle"] else "Close  Esc", close, kind == "lore")
+	var caption := GamepadRouter.hint("Enter the dungeon", "Enter the dungeon  A") if kind == "lore" else ("Continue  Esc" if kind == "oracle" else "Close  Esc")
+	var close_button := add_footer_button(caption, _dismiss, kind == "lore")
+	if kind == "lore":
+		close_button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	set_meta("safe_focus", close_button)
+
+
+func _dismiss() -> void:
+	# Closing disables the card's mouse filter immediately. Consume the
+	# press first so the map underneath cannot also start a walk.
+	accept_event()
+	close()
 
 
 func _conduct(lines: Array) -> void:
@@ -126,7 +139,17 @@ func _lore(lines: Array, hero: Dictionary) -> void:
 	card_width = 1020.0
 	title_label.visible = false
 	entries = MessageLog.paragraphs(lines)
+	# Make the first move clear at a glance. Keep the original, complete
+	# Book of the hero's god one click away, and in the message history.
+	_quest = _quest_cover(hero)
+	body.add_child(_quest)
+	_read = add_footer_button("Read backstory", _toggle_legend)
+	var space := Control.new()
+	space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(space)
 	var spread := HBoxContainer.new()
+	_legend = spread
+	_legend.hide()
 	spread.add_theme_constant_override("separation", 24)
 	body.add_child(spread)
 	var portrait_column := VBoxContainer.new()
@@ -170,10 +193,58 @@ func _lore(lines: Array, hero: Dictionary) -> void:
 			part.add_theme_font_size_override("font_size", 22)
 			part.add_theme_color_override("font_color", UiTheme.GOLD)
 		column.add_child(part)
-	var hint := UiTheme.caption(GamepadRouter.hint("Click to move   ·   Right-click for actions   ·   Open Inventory to equip gear",
-		"Left stick to move   ·   A for actions   ·   X for inventory"), UiTheme.INK_DIM, 17)
-	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	footer.add_child(hint)
+
+
+func _toggle_legend() -> void:
+	_quest.visible = not _quest.visible
+	_legend.visible = not _quest.visible
+	_read.text = "Back to quest" if _legend.visible else "Read backstory"
+
+
+func _quest_cover(hero: Dictionary) -> Control:
+	var cover := PanelContainer.new()
+	cover.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	fit_height(cover, 480, 162)
+	var copy := UiTheme.illustration(cover, preload("res://assets/scenery/amulet.png"), 54)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 9)
+	copy.add_child(line)
+	var avatar := TextureRect.new()
+	avatar.texture = TileResolver.shared().texture(TileResolver.shared().player_avatar_id(hero))
+	avatar.custom_minimum_size = Vector2(40, 40)
+	avatar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	avatar.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	line.add_child(avatar)
+	var role: String = CharacterOptions.ROLES.get(hero.get("role", ""), {}).get("label", "Adventurer")
+	var who := UiTheme.caption("%s   ·   %s" % [hero.get("name", ""), role], UiTheme.INK, 20)
+	who.clip_text = true
+	who.custom_minimum_size.x = 404
+	who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	line.add_child(who)
+	var title := UiTheme.section("The Amulet\nof Yendor")
+	title.add_theme_font_size_override("font_size", 49)
+	title.add_theme_constant_override("line_spacing", -8)
+	copy.add_child(title)
+	var call := UiTheme.caption("Moloch hid it deep in the underworld.\nRecover it for your god.", UiTheme.INK, 22)
+	call.add_theme_font_override("font", UiTheme.italic_font())
+	copy.add_child(call)
+	var rule := HSeparator.new()
+	rule.custom_minimum_size = Vector2(358, 24)
+	rule.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	copy.add_child(rule)
+	var goal := HBoxContainer.new()
+	goal.add_theme_constant_override("separation", 12)
+	var stair := TextureRect.new()
+	stair.texture = TerrainPainter.shared().stairs_down
+	stair.custom_minimum_size = Vector2(36, 36)
+	stair.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	goal.add_child(stair)
+	stair.draw.connect(func() -> void: StairsBadges.draw_arrow(stair, Vector2(30, 6), true, 7, StairsBadges.DOWN))
+	var words := UiTheme.caption("Find the stairs down", UiTheme.TEAL, 24)
+	words.add_theme_font_override("font", UiTheme.bold_font())
+	goal.add_child(words)
+	copy.add_child(goal)
+	return cover
 
 
 func _parchment(lines: Array) -> void:

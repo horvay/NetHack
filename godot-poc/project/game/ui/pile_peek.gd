@@ -8,8 +8,8 @@ var _list: VBoxContainer
 var _scroll: ScrollContainer
 var _title: Label
 var _tip: Label
-var _time_left := 0.0
-var _hover := false
+var _pointer_tip := ""
+var dismiss: Button
 
 
 func setup(game_screen: GameScreen) -> void:
@@ -27,10 +27,22 @@ func setup(game_screen: GameScreen) -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 6)
 	add_child(column)
+	var heading := HBoxContainer.new()
+	column.add_child(heading)
 	_title = UiTheme.caption("", UiTheme.GOLD, 17)
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_title.clip_text = true
-	column.add_child(_title)
+	heading.add_child(_title)
+	dismiss = Button.new()
+	dismiss.text = "✕"
+	dismiss.focus_mode = Control.FOCUS_NONE
+	dismiss.custom_minimum_size = Vector2(30, 30)
+	dismiss.add_theme_stylebox_override("normal", UiTheme.inset_style(1))
+	dismiss.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	dismiss.tooltip_text = "Hide this list"
+	dismiss.pressed.connect(_hide)
+	heading.add_child(dismiss)
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	column.add_child(_scroll)
@@ -40,8 +52,6 @@ func setup(game_screen: GameScreen) -> void:
 	_scroll.add_child(_list)
 	_tip = UiTheme.caption("", UiTheme.TEAL, 15)
 	column.add_child(_tip)
-	mouse_entered.connect(func() -> void: _hover = true)
-	mouse_exited.connect(func() -> void: _hover = false)
 	screen.state.pile_shown.connect(_show_lines)
 	screen.state.hero_moved.connect(func(_f: Vector2i, _t: Vector2i) -> void: _hide())
 	screen.state.pile_changed.connect(func(cell: Vector2i) -> void:
@@ -82,14 +92,18 @@ func _show_lines(lines: Array, feature: String = "") -> void:
 		return
 	_title.text = "At your feet  ·  %d %s" % [count, "stack" if count == 1 else "stacks"]
 	tooltip_text = (feature + "\n" if feature != "" else "") + "Click to choose what to pick up"
-	_tip.text = "Drag to Inventory or a quick slot" if draggable else "Click to choose what to pick up"
+	_pointer_tip = "Drag to Inventory or a quick slot" if draggable else "Click to choose what to pick up"
+	relabel()
 	_scroll.scroll_vertical = 0
-	_hover = false
-	_time_left = 5.0
 	modulate.a = 0.0 if Motion.enabled() else 1.0
 	show()
 	fit()
 	set_process(true)
+
+
+func relabel() -> void:
+	_tip.text = GamepadRouter.hint(_pointer_tip, "L3  ·  Tile actions")
+	_tip.visible = not GamepadRouter.active or Motion.key_hints()
 
 
 func fit() -> void:
@@ -134,7 +148,10 @@ static func start_drag(_at: Vector2, game: GameScreen, source: Button, item: Dic
 	var data := {"hud_floor": true, "floor_id": int(item.get("objectId", 0)), "floor_item": item, "cell": game.state.map.hero}
 	if not can_take(game, data):
 		return null
-	source.set_drag_preview(UiTheme.drag_preview(item, game.state))
+	# Keep the source and the last message visible over the quick slots.
+	var preview := UiTheme.drag_preview(item, game.state)
+	preview.footer_top = game.hud.action_bar._rail.get_global_rect().position.y - 8.0
+	source.set_drag_preview(preview)
 	return data
 
 
@@ -153,16 +170,9 @@ func _process(delta: float) -> void:
 	if not visible:
 		show()
 		fit()
-	if _hover or get_viewport().gui_is_dragging():
-		_time_left = maxf(_time_left, 2.0)
-	else:
-		_time_left -= delta
-	if _time_left <= 0.0:
-		_hide()
-	elif Motion.enabled():
-		modulate.a = minf(modulate.a + delta * 8, minf(_time_left * 3.0, 1.0))
-	else:
-		modulate.a = 1.0
+	# A drag target must stay put while someone decides what to take.
+	# Movement, a changed pile or an explicit close retires this snapshot.
+	modulate.a = minf(modulate.a + delta * 8, 1.0) if Motion.enabled() else 1.0
 
 
 func _hide() -> void:

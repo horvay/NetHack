@@ -38,7 +38,7 @@ func setup(game_screen: GameScreen) -> void:
 		var copy := Button.new()
 		copy.text = "Copy seed"
 		copy.custom_minimum_size = Vector2(122, 40)
-		copy.tooltip_text = "Use the same seed to start another adventure in this dungeon."
+		copy.tooltip_text = "Use this seed with the same hero and options to revisit the starting room."
 		copy.pressed.connect(func() -> void:
 			DisplayServer.clipboard_set(state.seed)
 			copy.text = "Copied")

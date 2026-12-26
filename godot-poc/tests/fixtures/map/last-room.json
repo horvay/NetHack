@@ -1,0 +1,33 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "map/last-room",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 10,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -3, "dy": -3 },
+      "rows": [
+        "-------   ------    ",
+        "|.....|   |....|----",
+        "|.....|   |....|...|",
+        "|..<..+###+....|..>|",
+        "|.....|   |....|...|",
+        "|.....|   |....|----",
+        "-------   ------    "
+      ]
+    },
+    "terrain": [
+      { "at": { "dx": 12, "dy": 0 }, "type": "door-secret" }
+    ]
+  },
+  "ground": [],
+  "monsters": [],
+  "inventory": [],
+  "expectedPublicFacts": {
+    "mapAffordances": ["up stairs", "closed door"]
+  }
+}

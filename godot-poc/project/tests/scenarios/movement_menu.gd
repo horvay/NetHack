@@ -21,6 +21,7 @@ func run() -> void:
 	if not expect(menu != null and menu.buttons.walk.has_focus(), "the current choice has focus"):
 		return
 	var rect := menu._panel.get_global_rect()
+	expect(not rect.intersects(game.hud.hero_card.get_global_rect()), "movement choices leave the turn count visible")
 	expect(get_viewport().get_visible_rect().encloses(rect) and rect.end.y < bar.mode_button.get_global_rect().position.y, "the whole menu fits above the dock")
 	await screenshot("choose")
 	await click_at(Vector2(26, 195))
@@ -49,6 +50,11 @@ func run() -> void:
 		var confirm := game.dialogs.blocking_modal() as ConfirmDialog
 		if not expect(confirm != null and confirm.get_meta("safe_focus").has_focus(), "attacking a friendly asks first"):
 			return
+		expect(not confirm.card.get_global_rect().intersects(game.hud.hero_card.get_global_rect()), "the guard leaves the hero's health visible")
+		var name := "kitten" if dir == Vector2i.LEFT else "lichen"
+		expect(name in confirm.title_label.text.to_lower(), "the question names the " + name)
+		for who in [start, start + dir]:
+			expect(not confirm.card.get_global_rect().has_point(game.world.screen_of_cell(who)), "both participants stay visible")
 		await screenshot("guard-kitten" if dir == Vector2i.LEFT else "guard-peaceful")
 		await press(KEY_ESCAPE)
 		await _settle()
@@ -69,6 +75,8 @@ func run() -> void:
 		await _choose(id)
 		if not expect(game.state.request.get("kind") == "map_target", "the map opened for " + id):
 			return
+		expect(game.dialogs.banner_label.text.begins_with(id.capitalize()), "the target shows " + id)
+		expect(not bar.keycaps.wait.visible and not bar.keycaps.menu.visible, "targeting owns period and Escape")
 		await screenshot(id)
 		mark()
 		await click_control(game.dialogs.banner_chips.get_child(-1))

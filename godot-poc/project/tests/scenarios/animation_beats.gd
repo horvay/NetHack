@@ -23,7 +23,13 @@ func run() -> void:
 	await type_text("h")
 	if not await _wait_for_animation(frames_seen):
 		return
+	var points_west := false
+	for node in game.world._anim_nodes:
+		if node is Sprite2D and node.texture.resource_path.ends_with("/dagger.png"):
+			points_west = Vector2(1, -1).rotated(node.rotation).normalized().is_equal_approx(Vector2.LEFT)
+	expect(points_west, "the airborne dagger points west along its actual path")
 	await screenshot("dagger-in-flight", 0.03)
+	expect(game.world.actors.actors.hero.sprite.flip_h, "the hero faces the flying dagger")
 	var objects_in_flight := 0
 	for frame in frames_seen[0]:
 		for index in frame.cells:
@@ -52,7 +58,13 @@ func run() -> void:
 	await get_tree().create_timer(0.12).timeout
 	var hero_node := game.world.actors.hero_node()
 	var mid := hero_node.position / 32.0
+	var mini := game.hud.minimap
+	expect(mini._hero_center().is_equal_approx(mini._origin + mid * mini._scale), "the map marker follows the walk")
 	await screenshot("travel-mid-walk", 0.0)
+	var rendered := hero_node.position / WorldView.TILE
+	var marker := (mini._hero_dot.position - mini._origin) / mini._scale
+	note("rendered at %s, minimap at %s" % [rendered, marker])
+	expect(rendered.is_equal_approx(marker), "the dot stays on the sprite through the rendered frame")
 	note("hero sprite mid-walk at %s (from %s to %s)" % [mid, start, target])
 	expect(absf(mid.x - (target.x + 0.5)) > 0.6, "the hero is still walking, not blinked to the end")
 	await wait_for_command_prompt()
@@ -70,6 +82,25 @@ func run() -> void:
 	note("reduced motion: hero sprite at %s, hero %s" % [at, game.state.map.hero])
 	expect(absf(at.x - (game.state.map.hero.x + 0.5)) < 0.05, "with reduced motion the hero doesn't walk the path")
 	App.instance.settings.reduced_motion = false
+
+	# The engine accepts new actions during the replay. A quick step
+	# back toward the room must supersede the previous destination.
+	frames_seen.clear()
+	mark()
+	await click_cell(target)
+	await wait_for_command_prompt()
+	if not await _wait_for_animation(frames_seen):
+		return
+	var step_back := target + (start - target).sign()
+	expect(not hero_node.position.is_equal_approx(ActorLayer.cell_center(target)), "the previous walk is still in progress")
+	mark()
+	await click_at(game.world.screen_of_cell(step_back))
+	await wait_for_command_prompt()
+	await settle_camera()
+	await screenshot("changed-destination")
+	note("new position %s, sprite %s" % [game.state.map.hero, hero_node.position / WorldView.TILE])
+	expect(game.state.map.hero == step_back, "the second click takes one step back")
+	expect(hero_node.position.is_equal_approx(ActorLayer.cell_center(step_back)), "the sprite catches up to the latest click")
 
 
 func _wait_for_animation(frames_seen: Array) -> bool:

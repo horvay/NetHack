@@ -1,0 +1,31 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "map/walled-room",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 8,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -3, "dy": -3 },
+      "rows": [
+        "-------",
+        "|.....|",
+        "|.....|",
+        "|..<..|",
+        "|.....|",
+        "|.....|",
+        "-------"
+      ]
+    },
+    "terrain": []
+  },
+  "ground": [],
+  "monsters": [],
+  "inventory": [],
+  "expectedPublicFacts": {
+    "mapAffordances": ["up stairs", "four unbroken walls"]
+  }
+}

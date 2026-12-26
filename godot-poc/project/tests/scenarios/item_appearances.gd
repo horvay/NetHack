@@ -8,6 +8,13 @@ extends Scenario
 func run() -> void:
 	await start_fixture("Brunhild-Val-Hum-Fem-Law", "object/unidentified-gems")
 	await press(KEY_ESCAPE)
+	var white := TileResolver.shared().asset_for_cell({"char": "*", "semanticKind": "object", "semanticKnown": false, "semanticAppearance": "white gem"})
+	expect(white == "worthless-piece-of-white-glass", "an unknown white gem uses the same white facets as white glass")
+	for shared in ["confuse monster", "magic mapping"]:
+		var slug: String = shared.replace(" ", "-")
+		for kind in ["+", "?"]:
+			var asset := TileResolver.shared().asset_for_cell({"char": kind, "semanticKind": "object", "semanticName": shared})
+			expect(asset == slug + ("-spellbook" if kind == "+" else "-scroll"), "the class distinguishes " + asset)
 	var art: Array = []  # [name, art path] per stack
 	for item in game.state.inventory:
 		var icon := ItemText.icon(item, game.state)

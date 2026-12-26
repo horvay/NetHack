@@ -7,6 +7,8 @@ extends ModalCard
 ## NetHack toggles it (or asks for the new value) and shows the menu again,
 ## which reopens here where the player left off. Esc is done.
 
+const OPTION := r"^(.+?)\s+\[(.*)\](.*)$"
+
 var screen: GameScreen
 var request: Dictionary
 var sections: Array = []  # [{heading, options: [{selector, name, value, is_bool, on, note, help}]}]
@@ -21,7 +23,7 @@ static var _last_scroll := 0
 static func recognises(p_request: Dictionary) -> bool:
 	if int(p_request.get("how", 0)) != 1 or str(p_request.get("prompt", "")).strip_edges() != "Options":
 		return false
-	var option := RegEx.create_from_string("^\\S+\\s+\\[.*\\]")
+	var option := RegEx.create_from_string(OPTION)
 	for row in p_request.get("items", []):
 		if int(row.get("selector", 0)) != 0 and option.search(str(row.get("text", "")).strip_edges()) != null:
 			return true
@@ -43,7 +45,7 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 
 
 func _parse() -> void:
-	var option := RegEx.create_from_string("^(\\S+)\\s+\\[(.*)\\](.*)$")
+	var option := RegEx.create_from_string(OPTION)
 	var current: Dictionary = {}
 	var last: Dictionary = {}
 	for row in request.get("items", []):
@@ -63,6 +65,7 @@ func _parse() -> void:
 			current = {"heading": text, "options": []}
 			sections.append(current)
 			continue
+		last = {}  # an unrecognized row must not overwrite the preceding option's help
 		var m := option.search(text)
 		if m == null:
 			continue

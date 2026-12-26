@@ -11,6 +11,12 @@ var serial := 0
 var _urgent_regex := RegEx.create_from_string("(?i)\\b(you die|you feel feverish|you are slowing down|you can't breathe|you are beginning to feel weak|you faint|weak from hunger|stiffening|turning to stone|you are a statue|it bites!|you feel deathly sick|you are frozen|you can't move|you are slowing down)\\b")
 
 
+## A question mark before a letter suggests a worn word. Leave
+## ordinary punctuation and the original text in the log untouched.
+static func partly_legible(words: String) -> bool:
+	return "?" in words and RegEx.create_from_string(r"\?[A-Za-z]").search(words) != null
+
+
 ## A history-only line (a question NetHack asked, the opening lore): kept
 ## in the log, never shown in the feed. kind is "question" or "lore".
 func note(text: String, turn: int, kind: String) -> void:
@@ -69,6 +75,8 @@ static func categorize(text: String) -> String:
 
 static func category_color(category: String) -> Color:
 	match category:
+		"search":
+			return UiTheme.GOLD
 		"danger":
 			return Color("ff8a7a")
 		"combat":

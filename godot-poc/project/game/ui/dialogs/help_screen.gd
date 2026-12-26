@@ -3,77 +3,25 @@ extends ModalCard
 ## The field guide: how to play, every control, what the screen is showing,
 ## and the survival lore new heroes learn the hard way.
 
+const BASICS := [
+	["stairs", "Find the stairs down", "Walk onto the stairs, then choose Go down."],
+	["secrets", "No exits in sight?", "Search beside walls. Gold marks show attempts. You can try again."],
+	["doorways", "Through a doorway", "Step straight in and out. Turn once you’re clear."],
+]
 const PAGES := [
-	["Basics", """[b]Your quest[/b]
-Find the Amulet of Yendor in the Dungeons of Doom and bring it back up. Death is permanent. Take your time. The dungeon waits for you to act.
-
-[b]Take a step[/b]
-Click a nearby square to move. Click farther away on a square you have seen to travel. Use the arrows or [color=#f1c579]h j k l y u b n[/color] for a single step. Walking into a hostile monster attacks it. You can swap places with a pet.
-
-[b]Find an action[/b]
-Hover to inspect. Right-click a square for its actions. Drag the map to look around. Click your hero or Here for actions where you stand. Open Commands to browse by topic or search by name.
-
-[b]Manage your pack[/b]
-Click Inventory or press [color=#f1c579]i[/color]. Drag gear to a highlighted slot, or click an item to see its actions. See Pack for stacking and shortcuts.
-
-[b]Aim and cancel[/b]
-When a direction is needed, hover to preview it and click to choose. Right-click or press Esc to cancel."""],
-	["Pack", """[b]What can I do with this?[/b]
-Select an item to see its name and the actions your hero can try. Double-click to use the first action. Esc or a right-click cancels a drag. Right-click for a menu. Press [color=#f1c579]Ctrl+F[/color] to search the pack.
-
-[b]Wear, wield and remove[/b]
-Drag something onto the portrait or a highlighted slot. To put it away, drag it from its slot into your pack. Select a slot to see what fits. Changing several layers takes several turns.
-
-[b]Quick items[/b]
-Drag any item onto a quick slot, or select a plus and then choose an item. On the map, click the shortcut or use [color=#f1c579]F3–F7[/color]. Its label tells you what will happen. Right-click to inspect it. Right-click inside the pack to unpin. Drag shortcuts to rearrange them. Drag Throw, Zap or Fire onto the map to aim along a straight line or diagonal. Release off the line to cancel. Pinning and rearranging shortcuts cost no turns.
-
-[b]Move items[/b]
-On the map, drag a row from At your feet to Inventory or a quick slot. For one item, drag the Pick up button. In Inventory, drag from At your feet into the pack or a quick slot. Drop on gear to pick up and equip in separate actions. Drag back to the floor to drop. Open Pick up & drop to select multiple stacks. Set an amount with − and +, or type it in. Drag the selection across or use the buttons. Bags and chests work the same way. The Loot menu reopens the container with the classic choices.
-
-[b]Inventory letters[/b]
-Drag between pack items to swap letters. Hold near the top or bottom to scroll. A quick item stays with the object when its letter changes."""],
-	["Controls", """[b]Movement[/b]   arrows · numpad · h j k l y u b n · Shift to run · click to travel · [color=#e2b65f]_[/color] travel · [color=#e2b65f]<[/color] [color=#e2b65f]>[/color] stairs
-[b]Looking[/b]   hover to inspect · right-click for actions · [color=#e2b65f];[/color] look at · [color=#e2b65f]:[/color] look here · Tab map overview · Ctrl +/- or wheel to zoom
-[b]Items[/b]   [color=#e2b65f]i[/color] pack · [color=#e2b65f],[/color] pick up · [color=#e2b65f]d[/color] drop · [color=#e2b65f]e[/color] eat · [color=#e2b65f]q[/color] drink · [color=#e2b65f]r[/color] read · [color=#e2b65f]a[/color] apply · [color=#e2b65f]z[/color] zap · [color=#e2b65f]t[/color] throw · [color=#e2b65f]f[/color] fire
-[b]Equipment[/b]   [color=#e2b65f]w[/color] wield · [color=#e2b65f]x[/color] swap weapons · [color=#e2b65f]W[/color] wear · [color=#e2b65f]T[/color] take off · [color=#e2b65f]P[/color] put on · [color=#e2b65f]R[/color] remove · [color=#e2b65f]Q[/color] quiver
-[b]Magic & gods[/b]   [color=#e2b65f]Z[/color] cast · [color=#e2b65f]+[/color] spells · [color=#e2b65f]#pray[/color] · [color=#e2b65f]#offer[/color]
-[b]Doors & the world[/b]   [color=#e2b65f]o[/color] open · [color=#e2b65f]c[/color] close · Ctrl+D kick · [color=#e2b65f]s[/color] search · [color=#e2b65f]#loot[/color] · [color=#e2b65f]#force[/color] · [color=#e2b65f]#untrap[/color]
-[b]Game[/b]   Esc menu · F2 message history · Ctrl+X character · [color=#e2b65f]S[/color] save and exit · [color=#e2b65f]?[/color] NetHack's own help
-
-[b]Controller[/b]
-Use the left stick to move in eight directions or the D-pad to move in four. Hold RT to run. A acts on your square. B cancels. LT opens quick items. X opens Inventory, Y opens Commands and Start pauses. Click the right stick to look. Back toggles the map. The bumpers zoom, or aim up and down during a direction prompt.
-
-Use the letters NetHack offers in a prompt. In a long item list, press [color=#f1c579]/[/color] to search. Down highlights a match. Enter chooses the highlighted item. Esc leaves the search or cancels the prompt. Commands or [color=#f1c579]F8[/color] opens the action list. Type [color=#f1c579]#[/color] to enter an extended command."""],
-	["Map", """[b]Look around[/b]
-Drag the dungeon to pan. The wheel and the minimap’s − and + buttons zoom the view. Click the level name or press Tab for an overview. Click Center hero or press Esc to return. Moving the camera costs no turns.
-
-[b]Choose how to move[/b]
-Click Walk on the action bar. Run keeps going in a direction until something stops you. Fight once attacks a nearby square and switches back to Walk. Press Esc to return to Walk at any time. Travel lets you pick a known landmark. Look and Map are here too.
-
-[b]Light and memory[/b]
-Squares you can see right now are lit. Places you remember but cannot see fade to cold blue-gray — monsters there may have moved. Black is unexplored. You can try one step into an adjacent dark square, even when blind. Hover to check the direction.
-
-[b]Rings under creatures[/b]
-[color=#5af08c]Green[/color] — your pet.  [color=#73b3ff]Blue[/color] — peaceful (attacking angers them, and sometimes your god).  No ring — assume hostile.
-
-[b]Glows[/b]
-Stairs shimmer gold so you can find the way down. Fountains glow blue, altars glow warm, lava burns.
-
-[b]Items[/b]
-A gold dot on an item means a pile. In your pack, a blue frame means blessed, red means cursed, and white means uncursed — when you know. Unidentified items show only what your hero can see."""],
-	["Survival", """• [b]Eat when Hungry[/b] — but be careful with corpses: old ones are poisonous and some are deadly.
-• [b]Pray when in real trouble[/b] (very low HP, Weak from hunger) — but not too often. Your god needs time between favors.
-• [b]Engrave Elbereth[/b] in the dust ([color=#e2b65f]E[/color], then [color=#e2b65f]-[/color] for fingers) to scare most monsters away.
-• [b]Don't anger peacefuls[/b], shopkeepers or your god.
-• [b]Unknown potions, scrolls and wands[/b] are a gamble. Price-identify in shops, or test them when it is safe.
-• [b]Floating eyes[/b] (blue spheres): never hit them in melee.
-• [b]Cockatrices[/b]: never touch or eat them without gloves and a cure.
-• [b]Rest with[/b] [color=#e2b65f]20s[/color] to recover HP, but not where monsters gather.
-• [b]Save often[/b] — [color=#e2b65f]S[/color] saves and exits; continue from the title screen."""],
+	["Basics", "Walk, right-click, inspect, actions here, hidden doors, secret passages"],
+	["Pack", "Equip, dragging and dropping, shortcuts, pin, swap letters, pick up, amounts, aim"],
+	["Controls", "Mouse, keyboard, controller, gamepad, movement, direction, arrows, run, pause, A, RT, trigger, shortcuts, keys, quick items"],
+	["Map", "Stairs down, stairs up, passage, known trap, bear trap, stuck, web, pit, struggle, item pile, stacks, searched wall, rings, pet, peaceful, hostile, pan, zoom, overview, route, memory"],
+	["Survival", "Food, healing, attack, danger, potion, scroll, wand, shop, Elbereth, survival"],
 ]
 
 var screen: GameScreen
-var _text: RichTextLabel
+var _basics: VBoxContainer
+var _legend := FieldLegend.new()
+var _reference := FieldReference.new()
+var _device_hint: Label
+var _pad := false
 var _tabs: HBoxContainer
 var _scroll: ScrollContainer
 var _manual: TextEdit
@@ -97,13 +45,14 @@ func setup(game_screen: GameScreen) -> void:
 		button.custom_minimum_size = Vector2(0, 42)
 		button.focus_mode = Control.FOCUS_ALL
 		button.pressed.connect(_show.bind(i))
+		button.focus_entered.connect(_browse.bind(i))
 		_tabs.add_child(button)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tabs.add_child(spacer)
 	_search = LineEdit.new()
 	_search.placeholder_text = "Search the guide…"
-	_search.custom_minimum_size = Vector2(280, 40)
+	_search.custom_minimum_size = Vector2(228, 40)
 	_search.text_submitted.connect(_find)
 	_tabs.add_child(_search)
 	var scroll := ScrollContainer.new()
@@ -140,25 +89,91 @@ func setup(game_screen: GameScreen) -> void:
 	_matches.theme_type_variation = "CaptionLabel"
 	_manual_bar.add_child(_matches)
 	body.add_child(_manual)
-	_text = RichTextLabel.new()
-	_text.bbcode_enabled = true
-	_text.fit_content = true
-	_text.custom_minimum_size = Vector2(880, 0)
-	_text.add_theme_font_override("normal_font", UiTheme.body_font())
-	_text.add_theme_font_override("bold_font", UiTheme.bold_font())
-	_text.add_theme_font_size_override("normal_font_size", 20)
-	_text.add_theme_font_size_override("bold_font_size", 20)
-	_text.add_theme_color_override("default_color", UiTheme.INK)
-	_text.add_theme_constant_override("line_separation", 3)
-	scroll.add_child(_text)
+	scroll.add_child(_reference)
+	_pad = GamepadRouter.active
+	_basics = _build_basics()
+	scroll.add_child(_basics)
+	scroll.add_child(_legend)
 	add_footer_button("Close  Esc", close, true)
 	_show(0)
 
 
-func _show(index: int) -> void:
+func _controls() -> String:
+	return GamepadRouter.hint("Click to walk    ·    Right-click for actions    ·    Click your hero for actions here",
+			"Left stick  Move    ·    A  Marked action    ·    L3  My tile    ·    Y  Commands")
+
+
+func _process(_delta: float) -> void:
+	if _pad == GamepadRouter.active or _closing:
+		return
+	_pad = GamepadRouter.active
+	_device_hint.text = _controls()
+	footer.get_child(-1).text = GamepadRouter.hint("Close  Esc", "Close  B")
+	_legend.relabel()
+	if _page in [1, 2]:
+		_show(_page)
+
+
+func _browse(index: int) -> void:
+	if GamepadRouter.active and _page != index:
+		_show(index)
+
+
+func _build_basics() -> VBoxContainer:
+	var page := VBoxContainer.new()
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.add_theme_constant_override("separation", 12)
+	var top := UiTheme.caption(_controls(), UiTheme.TEAL, 19)
+	_device_hint = top
+	top.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	top.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	top.custom_minimum_size.y = 44
+	page.add_child(top)
+	for example in BASICS:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 28)
+		var pictures := CenterContainer.new()
+		pictures.custom_minimum_size = Vector2(304, 0)
+		if example[0] == "stairs":
+			var photo := TextureRect.new()
+			photo.texture = preload("res://assets/guide/stairs.png")
+			photo.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+			photo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			photo.custom_minimum_size = Vector2(160, 120)
+			pictures.add_child(photo)
+		else:
+			var pair := FieldPhotos.new()
+			pair.show_pair(example[0], 136)
+			pictures.add_child(pair)
+		row.add_child(pictures)
+		var words := VBoxContainer.new()
+		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		words.add_theme_constant_override("separation", 6)
+		var title := UiTheme.caption(example[1], UiTheme.GOLD, 23)
+		title.add_theme_font_override("font", UiTheme.bold_font())
+		words.add_child(title)
+		var detail := UiTheme.caption(example[2], UiTheme.INK, 20)
+		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		words.add_child(detail)
+		row.add_child(words)
+		page.add_child(HSeparator.new())
+		page.add_child(row)
+	var foot := UiTheme.caption("The dungeon waits for you to act. Death is permanent.", UiTheme.INK_DIM, 18)
+	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	foot.custom_minimum_size.y = 42
+	page.add_child(foot)
+	return page
+
+
+func _show(index: int, section := 0) -> void:
 	_page = index
 	var manual := index >= PAGES.size()
 	_scroll.visible = not manual
+	_scroll.scroll_vertical = 0
+	_basics.visible = index == 0
+	_legend.visible = index == 3
+	_reference.visible = index in [1, 2, 4]
 	_manual.visible = manual
 	_manual_bar.visible = manual
 	if manual:
@@ -171,8 +186,8 @@ func _show(index: int) -> void:
 				if found:
 					var sub := found.get_string(2) != ""
 					_sections.add_item(("      " if sub else "") + _manual.get_line(line), line)
-	else:
-		_text.text = PAGES[index][1]
+	elif _reference.visible:
+		_reference.show_page(index, section)
 	for i in PAGES.size() + 1:
 		var button: Button = _tabs.get_child(i)
 		if i == index:
@@ -188,10 +203,18 @@ func _find(query: String) -> void:
 	if needle == "":
 		return
 	if _page < PAGES.size():
+		for example in BASICS:
+			if needle.to_lower() in " ".join(example.slice(1)).to_lower():
+				_show(0)
+				return
 		for i in PAGES.size():
 			if str(PAGES[i][1]).to_lower().contains(needle.to_lower()):
 				_show(i)
 				return
+		var match_page := FieldReference.find_page(needle.to_lower())
+		if match_page.x >= 0:
+			_show(match_page.x, match_page.y)
+			return
 		_show(PAGES.size())
 	var from_line := _manual.get_caret_line()
 	var from_col := _manual.get_caret_column() + 1

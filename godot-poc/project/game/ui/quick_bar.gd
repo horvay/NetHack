@@ -10,9 +10,15 @@ var screen: GameScreen
 var editing := false
 var buttons: Array[Button] = []
 var _refresh_queued := false
+var preview_item := {}:
+	set(item):
+		preview_item = item
+		_queue_refresh()
 var target := -1:
 	set(index):
 		target = index
+		if index < 0:
+			preview_item = {}
 		_queue_refresh()
 
 
@@ -52,25 +58,62 @@ func _queue_refresh() -> void:
 
 func _refresh() -> void:
 	_refresh_queued = false
+	var map_keys := screen.state.is_waiting_for_command() and screen.input_router.manual_count < 0
+	var show_keys := Motion.key_hints() and not GamepadRouter.active and (editing or map_keys)
 	for i in buttons.size():
 		var button := buttons[i]
 		var item := screen.quick_items.item_at(i)
 		var action := ItemActions.primary(item, screen.state) if not item.is_empty() else {}
+		var spell := screen.quick_items.spell_at(i)
+		var cost := screen.quick_items.spell_cost(spell)
+		var quantity := int(item.get("quantity", 1))
+		var show_count: bool = quantity > 1 or action.get("id") == "fire"
+		var depleted := cost > 0 and cost > screen.state.status.energy()
 		var caption := QuickItems.verb(action) if not item.is_empty() else ("Choose" if target == i else "")
 		var icon := ItemText.icon(item, screen.state)
-		button.set_meta("quick_id", int(item.get("objectId", 0)))
+		# Preview only the artwork and verb. Until the player confirms,
+		# the real slot stays empty and cannot be used or dragged.
+		var pending := editing and target == i and item.is_empty() and spell == "" and not preview_item.is_empty()
+		if pending:
+			icon = ItemText.icon(preview_item, screen.state)
+			caption = QuickItems.verb(ItemActions.primary(preview_item, screen.state))
+		button.set_meta("quick_id", screen.quick_items.ids[i])
 		button.set_meta("verb", str(action.get("id", "")))
 		button.tooltip_text = "Choose a quick item" if item.is_empty() else "%s\n%s" % [ItemText.display_name(item),
 			"Click to inspect  ·  Right-click to unpin" if editing else str(action.label) + "  ·  Right-click to inspect"]
+		if action.get("id") == "fire":
+			var equip := ItemActions.launcher_cost(item, screen.state)
+			if equip != "":
+				button.tooltip_text += "\n" + equip
+		if spell != "":
+			icon = SpellsScreen.icon_for(spell)
+			caption = SpellsScreen.short_name(spell)
+			var verb := "Aim" if spell in SpellsScreen.DIRECTIONAL else "Cast"
+			var price := "  ·  %d Power" % cost if cost > 0 else ""
+			if depleted:
+				verb = "Need %d Power  ·  %d available" % [cost, screen.state.status.energy()]
+				price = ""
+			button.tooltip_text = ItemText.sentence(spell) + price + "\n" + ("Right-click to unpin" if editing else verb + "  ·  Right-click for spellbook")
+		# The action always swaps to the alternate. The pin itself stays
+		# attached to the same object for editing and persistence.
+		var alternate := screen.quick_items.swap_target(action)
+		if not editing and not alternate.is_empty():
+			icon = ItemText.icon(alternate, screen.state)
+			button.tooltip_text = "Swap to " + ItemText.card_name(alternate).to_lower() + "\nRight-click to inspect pin"
+		elif editing and not alternate.is_empty() and alternate.objectId != item.objectId:
+			# The editor moves the pinned object. Never label a picture
+			# of the currently wielded weapon as the swap destination.
+			caption = "In hand"
+			button.tooltip_text = ItemText.display_name(item) + "\nSwaps to " + ItemText.card_name(alternate).to_lower() + "\nRight-click to unpin"
 		if not editing and action.get("id") in ["zap", "throw", "fire"]:
-			button.tooltip_text += "\nDrag to aim on the map"
-		if Motion.key_hints() and not GamepadRouter.active:
+			button.tooltip_text += "\nDrag to use on the map" if ItemActions.undirected_wand(item) else "\nDrag to aim on the map"
+		if show_keys:
 			button.tooltip_text += "  (F%d)" % (i + 3)
 		for child in button.get_children():
 			button.remove_child(child)
 			child.queue_free()
 		var style := UiTheme.inset_style(2)
-		if not item.is_empty():
+		if not item.is_empty() or spell != "":
 			style.bg_color = UiTheme.PANEL_RAISED
 			style.border_color = Color("49646a")
 		if target == i:
@@ -80,12 +123,17 @@ func _refresh() -> void:
 		if icon:
 			var art := TextureRect.new()
 			art.texture = icon
+			if pending:
+				art.modulate = Color(0.76, 1.0, 0.95, 0.68)
+			elif depleted:
+				art.modulate = Color(0.62, 0.65, 0.72, 0.7)
 			art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			art.set_anchors_preset(Control.PRESET_CENTER)
-			art.offset_left = -20
-			art.offset_right = 20
-			art.offset_top = -24 if int(item.get("quantity", 1)) > 1 else -30
+			var narrow := editing and show_count
+			art.offset_left = -21 if narrow else -20
+			art.offset_right = 11 if narrow else 20
+			art.offset_top = -20 if narrow else -24 if show_count else -30
 			art.offset_bottom = 12
 			art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			button.add_child(art)
@@ -103,13 +151,29 @@ func _refresh() -> void:
 		title.clip_text = true
 		title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		button.add_child(title)
-		if Motion.key_hints() and (not GamepadRouter.active or (i == 0 and not editing)):
-			var key := UiTheme.caption("LT" if GamepadRouter.active else "F%d" % (3 + i), UiTheme.GOLD_DIM.lightened(0.4), 12)
-			key.position = Vector2(5, 3)
-			key.add_theme_constant_override("outline_size", 4)
+		if show_keys:
+			var key := UiTheme.keycap()
+			key.name = "Shortcut"
+			key.text = "F%d" % (3 + i)
 			button.add_child(key)
-		if int(item.get("quantity", 1)) > 1:
-			var count := UiTheme.caption(str(int(item.quantity)), Color.WHITE, 15)
+		elif Motion.key_hints() and i == 2 and not editing and map_keys:
+			# LT opens the group. Keep its badge above all five slots.
+			var group := UiTheme.keycap()
+			group.text = "LT   Quick items"
+			group.name = "QuickGroup"
+			group.add_theme_font_size_override("font_size", 15)
+			group.get_theme_stylebox("normal").bg_color = Color("0a141c")
+			group.get_theme_stylebox("normal").border_color = Color("967343")
+			group.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE)
+			group.position.y = -group.get_combined_minimum_size().y + 2
+			button.add_child(group)
+		if cost > 0 or show_count:
+			var count := UiTheme.caption("%d Pw" % cost if cost > 0 else str(quantity), UiTheme.WARN if quantity == 1 else Color.WHITE, 15)
+			if action.get("id") == "fire":
+				count.add_theme_font_size_override("font_size", 18)
+			elif cost > 0:
+				count.add_theme_font_size_override("font_size", 13)
+				count.add_theme_color_override("font_color", UiTheme.BAD if depleted else Color("9bd5ff"))
 			count.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 			count.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 			count.offset_left = -48
@@ -121,11 +185,13 @@ func _refresh() -> void:
 
 
 func _press(index: int) -> void:
-	var id := int(buttons[index].get_meta("pressed_id", -1))
-	if id != screen.quick_items.ids[index]:
+	var id: Variant = buttons[index].get_meta("pressed_id", -1)
+	if not is_same(id, screen.quick_items.ids[index]):
 		return
 	if editing:
 		choose.emit(index)
+	elif id is String:
+		screen.input_router.use_quick_spell(index, id)
 	elif screen.quick_items.item_at(index).is_empty():
 		screen.input_router.inspect_quick(index)
 	else:
@@ -145,11 +211,13 @@ func _drag(_at: Vector2, index: int) -> Variant:
 	var item := screen.quick_items.item_at(index)
 	if item.is_empty() or int(buttons[index].get_meta("pressed_id", -1)) != int(item.objectId):
 		return null
-	buttons[index].set_drag_preview(UiTheme.drag_preview(item, screen.state))
 	var data := {"quick_slot": index, "inventory_slot": item}
 	var verb: String = buttons[index].get_meta("pressed_verb", "")
 	if not editing and verb in ["zap", "throw", "fire"] and screen.input_router.can_use_map_actions():
 		data["aim"] = verb
+	# A full item card can hide the hero and the square behind the target.
+	var compact := editing or data.has("aim")
+	buttons[index].set_drag_preview(UiTheme.pack_drag(item, screen.state) if compact else UiTheme.drag_preview(item, screen.state))
 	return data
 
 
@@ -161,7 +229,7 @@ func _can_drop(_at: Vector2, data: Variant, index: int) -> bool:
 	if not data is Dictionary or not data.has("inventory_slot"):
 		return false
 	var id := int(data.inventory_slot.get("objectId", 0))
-	return screen.quick_items.ids[index] != id and not screen.quick_items.find_item(id).is_empty()
+	return not is_same(screen.quick_items.ids[index], id) and not screen.quick_items.find_item(id).is_empty()
 
 
 func _drop(_at: Vector2, data: Variant, index: int) -> void:

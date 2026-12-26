@@ -56,6 +56,11 @@ func run() -> void:
 	await _settle()
 	expect(game.dialogs.active is ContextMenu, "a click without dragging still opens the hero actions")
 	await screenshot("hero-menu")
+	var menu := game.dialogs.active as ContextMenu
+	if menu:
+		var area := menu._panel.get_global_rect()
+		expect(not area.has_point(world.screen_of_cell(newt)), "the adjacent newt is still visible")
+		expect(not area.intersects(map.get_global_rect()), "the minimap stays clear of the action menu")
 
 
 func _settle() -> void:

@@ -10,6 +10,45 @@ extends RefCounted
 const RING_SLOTS := ["ring.left", "ring.right"]
 
 
+## Always offer an aim preview for unknown wands. Pass the chosen
+## direction to NetHack only if it actually asks for one.
+static func undirected_wand(item: Dictionary) -> bool:
+	return item.get("publicClass") == "wand" and item.get("semanticKnown") == true \
+			and item.get("semanticName") in ["light", "secret door detection", "enlightenment", "create monster", "wishing", "stasis"]
+
+
+## Give all unidentified amulets the same warning. Equipping a
+## particular appearance must never hint at its hidden effect.
+static func amulet_risk(item: Dictionary) -> bool:
+	return item.get("publicClass") == "amulet" and (item.get("semanticKnown") != true \
+			or item.get("semanticName", "") in ["strangulation", "amulet of strangulation"])
+
+
+## With fireassist the engine can spend a turn swapping weapons before
+## asking for a direction. State the equip cost, not a guaranteed total.
+static func launcher_cost(ammo: Dictionary, state: GameState) -> String:
+	if (int(ammo.get("wornMask", 0)) & 0x200) == 0 or state == null:
+		return ""
+	var held := launcher(ItemText.equipped(state, 0x100))
+	if held != "" and _fits_launcher(held, ammo):
+		return ""
+	var in_pack := ""
+	for item in state.inventory:
+		if item.get("publicClass") != "weapon":
+			continue
+		var kind := launcher(item)
+		if kind == "" or not _fits_launcher(kind, ammo):
+			continue
+		if int(item.get("wornMask", 0)) & 0x400:
+			return "%s stowed · 1 turn to equip" % ItemText.sentence(kind)
+		in_pack = "%s in pack · Equipping takes time" % ItemText.sentence(kind)
+	return in_pack
+
+
+static func may_fire_several(ammo: Dictionary) -> bool:
+	return int(ammo.get("quantity", 1)) > 1 and ammo.get("publicClass") in ["weapon", "gem"]
+
+
 static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 	var actions: Array[Dictionary] = []
 	var sel := char(int(item.get("selector", 0)))
@@ -34,20 +73,42 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 		action.merge(extra)
 		actions.append(action)
 
+	var offer_fire := func(ammo: Dictionary) -> void:
+		var several := may_fire_several(ammo)
+		add.call("fire", "Fire  ·  May use several" if several else "Fire", "f")
+		if several:
+			add.call("fire-one", "Fire one", "")
+
+	var pair_action := func() -> void:
+		if has.call("tryTwoWeapons"):
+			add.call("pair", "Use both weapons", "X")
+		elif has.call("usingTwoWeapons"):
+			add.call("unpair", "Use main weapon only", "X")
+
 	if worn:
 		if mask & 0x200:
-			add.call("fire", "Fire", "f")
+			offer_fire.call(item)
 			add.call("unquiver", "Empty quiver", "Q-")
 		elif mask & 0x400:
-			add.call("swap", "Swap to this weapon", "x")
+			add.call("swap", "Swap hands" if ItemText.in_off_hand(item) else "Swap to this weapon", "x")
+			pair_action.call()
 			add.call("throw", "Throw…", "t" + sel)
 		elif mask & 0x100:
-			# Enter must never disarm the hero: swapping (when there is an
-			# alternate) or a cancellable throw come first, putting away last.
+			# Keep the existing swap shortcut when there is an alternate.
 			var has_alternate := state != null and state.inventory.any(func(i: Dictionary) -> bool: return int(i.get("wornMask", 0)) & 0x400)
 			if has_alternate:
 				add.call("swap", "Swap weapons", "x")
-			add.call("throw", "Throw…", "t" + sel)
+				pair_action.call()
+			# Throwing the launcher itself is a separate, explicit action.
+			# A pinned swap still swaps weapons in both directions.
+			var kind := launcher(item) if cls == "weapon" else ""
+			if kind != "" and state != null:
+				var ammo := ItemText.equipped(state, 0x200)
+				if _fits_launcher(kind, ammo):
+					offer_fire.call(ammo)
+				else:
+					add.call("ready-ammo", "Choose ammo…", "Q")
+			add.call("throw", "Throw " + kind + "…" if kind != "" else "Throw…", "t" + sel)
 			add.call("unwield", "Put away (bare hands)", "w-")
 		elif cls in ["ring", "amulet"] or text.contains("blindfold") or text.contains("lenses") or text.contains("towel"):
 			add.call("remove", "Remove", "R" + sel)
@@ -75,12 +136,12 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 		"spellbook":
 			add.call("study", "Study", "r" + sel)
 		"wand":
-			add.call("zap", "Zap…", "z" + sel)
+			add.call("zap", "Zap  ·  Costs 1 charge" if undirected_wand(item) else "Zap…", "z" + sel)
 			add.call("engrave", "Engrave with it", "E" + sel)
 		"ring":
 			add.call("puton", "Put on", "P" + sel)
 		"amulet":
-			add.call("puton", "Put on", "P" + sel)
+			add.call("puton", "Put on", "P" + sel, "serious" if amulet_risk(item) else "")
 		"tool":
 			add.call("apply", _apply_label(text), "a" + sel)
 			if text.contains("blindfold") or text.contains("lenses") or text.contains("towel"):
@@ -115,7 +176,7 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 	# Engraving works with blades, rings, gems and tools too (scratching).
 	if cls in ["weapon", "ring", "gem", "tool"] and not worn:
 		add.call("engrave", "Engrave with it…", "E" + sel)
-	add.call("lookup", "Look it up", "/", "", {"answers": ["i", sel]})
+	add.call("lookup", "Read lore", "/", "", {"answers": ["i", sel]})
 	add.call("name", "Name this item…", "#name\ni" + sel)
 	add.call("call", "Call this kind of item…", "#name\no" + sel)
 	add.call("adjust", "Move to another letter…", "#adjust\n" + sel)
@@ -132,6 +193,24 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 static func primary(item: Dictionary, state: GameState) -> Dictionary:
 	var actions := for_item(item, state)
 	return actions[0] if not actions.is_empty() else {}
+
+
+static func launcher(item: Dictionary) -> String:
+	var name := ItemText.card_name(item).to_lower().get_slice(" named ", 0).get_slice(" called ", 0)
+	var kind := str(name.split(" ")[-1])
+	return kind if kind in ["bow", "crossbow", "sling", "yumi"] else ""
+
+
+## Match public appearances only. Never offer to fire the player's
+## dagger just because it happens to be in the quiver.
+static func _fits_launcher(kind: String, ammo: Dictionary) -> bool:
+	if ammo.is_empty():
+		return false
+	if kind == "sling":
+		return ammo.get("publicClass") == "gem"
+	var name := ItemText.card_name(ammo).to_lower().get_slice(" named ", 0).get_slice(" called ", 0)
+	var head := str(name.split(" ")[-1])
+	return head in ["bolt", "bolts"] if kind == "crossbow" else head in ["arrow", "arrows", "ya"]
 
 
 static func prefers_quiver(item: Dictionary) -> bool:

@@ -12,6 +12,17 @@ var _press_at := Vector2.ZERO
 var _camera_start := Vector2.ZERO
 var _pressed_cell := Vector2i(-1, -1)
 var _panning := false
+## Keep NetHack at the spell or wand selection until the player aims.
+## Pressing Cancel here still costs no turn, charge or Power.
+var prepared_magic: Dictionary = {}
+var _prepared_menu: Dictionary = {}
+var _magic_command := ""
+var direction_verb := ""
+var single_shot := false
+const DIRECTION_VERBS := {"f": "Fire", "t": "Throw", "o": "Open", "c": "Close", "F": "Attack", "\u0004": "Kick"}
+var _quick_spell := ""
+var _pending_wand := 0
+var _spell_target := Wayfinding.NONE
 
 const ARROWS := {KEY_LEFT: "h", KEY_RIGHT: "l", KEY_UP: "k", KEY_DOWN: "j", KEY_HOME: "y", KEY_PAGEUP: "u", KEY_END: "b", KEY_PAGEDOWN: "n"}
 const NUMPAD := {KEY_KP_1: "b", KEY_KP_2: "j", KEY_KP_3: "n", KEY_KP_4: "h", KEY_KP_5: ".", KEY_KP_6: "l", KEY_KP_7: "y", KEY_KP_8: "k", KEY_KP_9: "u"}
@@ -100,7 +111,10 @@ func _handle_key(event: InputEventKey) -> void:
 		if not event.echo and not _count_pending and screen.state.is_waiting_for_command():
 			var index := int(keycode - KEY_F3)
 			var item := screen.quick_items.item_at(index)
-			if item.is_empty():
+			var spell := screen.quick_items.spell_at(index)
+			if spell != "":
+				use_quick_spell(index, spell)
+			elif item.is_empty():
 				inspect_quick(index)
 			else:
 				use_quick(index, int(item.objectId), str(ItemActions.primary(item, screen.state).id))
@@ -142,6 +156,12 @@ func _handle_key(event: InputEventKey) -> void:
 	# Held keys repeat only while the game is ready for a new command, so
 	# holding an arrow walks smoothly without queueing dozens of moves.
 	if event.echo and not screen.state.is_waiting_for_command():
+		return
+	if not prepared_magic.is_empty():
+		if text == char(27):
+			cancel_target()
+		elif text in screen.state.dirchars + ".":
+			answer_direction(text)
 		return
 	if text == "i" and not _count_pending:
 		# The inventory panel, never NetHack's menu: when NetHack is still
@@ -215,10 +235,18 @@ func finish_count(key: String) -> void:
 
 
 func _on_request_ready(request: Dictionary) -> void:
+	if not is_same(request, _prepared_menu):
+		prepared_magic = {}
+		_prepared_menu = {}
 	_cancel_pointer()
 	clear_hover()
 	if str(request.get("kind", "")) == "command":
 		_typed_extcmd = false
+		_magic_command = ""
+		direction_verb = ""
+		_quick_spell = ""
+		_pending_wand = 0
+		_spell_target = Wayfinding.NONE
 	if _open_when_ready != "" and str(request.get("kind", "")) == "command" and not screen.dialogs.owns_input():
 		var name := _open_when_ready
 		_open_when_ready = ""
@@ -290,7 +318,11 @@ func _handle_motion(event: InputEventMouseMotion) -> void:
 	var cell := screen.world.cell_at_screen(event.position)
 	if cell != _mouse_cell:
 		_mouse_cell = cell
-		screen.world.set_hovered(cell)
+		if input_kind() == "direction" and requires_line():
+			screen.hud.feed.clear_prompt_hint()
+			screen.world.preview_direction(cell, true, aim_error(cell) == "")
+		else:
+			screen.world.set_hovered(cell, move_mode == "walk" and can_use_map_actions())
 	if screen.state.map.can_point_at(cell):
 		screen.hud.inspector.show_cell(cell, event.position)
 	else:
@@ -307,6 +339,9 @@ func _handle_button(event: InputEventMouseButton) -> void:
 			screen.world.zoom_out()
 		MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE:
 			if can_use_map_actions():
+				if event.button_index == MOUSE_BUTTON_LEFT and screen.hud.action_bar.over_finished_route(event.position):
+					get_viewport().set_input_as_handled()
+					return
 				_held_button = event.button_index
 				_press_at = event.position
 				_pressed_cell = screen.world.cell_at_screen(_press_at)
@@ -315,9 +350,8 @@ func _handle_button(event: InputEventMouseButton) -> void:
 				click_cell(screen.world.cell_at_screen(event.position))
 		MOUSE_BUTTON_RIGHT:
 			var cell := screen.world.cell_at_screen(event.position)
-			if screen.state.request.get("kind") in ["direction", "map_target"]:
-				cancel_automation()
-				screen.send_keycode(27)
+			if input_kind() in ["direction", "map_target"]:
+				cancel_target()
 			elif can_use_map_actions() and screen.state.map.can_point_at(cell):
 				screen.dialogs.open_context_menu(cell, event.position)
 	get_viewport().set_input_as_handled()
@@ -342,8 +376,7 @@ func can_use_map_actions() -> bool:
 func click_cell(cell: Vector2i) -> void:
 	if not MapModel.in_bounds(cell):
 		return
-	var request := screen.state.request
-	var kind := str(request.get("kind", ""))
+	var kind := input_kind()
 	if kind == "command" and not can_use_map_actions():
 		return  # sent something a moment ago; NetHack hasn't read it yet
 	match kind:
@@ -367,29 +400,157 @@ func click_cell(cell: Vector2i) -> void:
 			var intent := CellActions.click_intent(screen.state, cell)
 			# Unknown terrain gets an ordinary direction key. An assisted
 			# map click could act on something the hero cannot see.
-			if intent.id in ["open", "chat", "pay", "feel"]:
+			if intent.id in ["target", "trap-options", "boulder-options"] or (intent.id == "open" and screen.hud.action_bar.known_lock(cell)):
+				screen.dialogs.open_context_menu(cell, screen.world.screen_of_cell(cell))
+				return
+			if intent.id in ["open", "push", "chat", "pay", "feel", "search", "approach", "look"]:
 				run_cell_action(cell, intent)
 				return
 			screen.send_map_click(cell)
 		"map_target":
-			screen.state.note_target(cell)
 			screen.send_map_click(cell)
 		"direction":
-			# Any click picks the direction it lies in, so a zap or throw can
-			# be aimed at a creature further away.
 			var delta := cell - screen.state.map.hero
+			var error := aim_error(cell)
+			if error != "":
+				screen.hud.feed.prompt_hint(error + ".")
+				return
 			var dir := "." if delta == Vector2i.ZERO else screen.state.direction_key(aim_step(delta))
 			answer_direction(dir)
+
+
+func input_kind() -> String:
+	return "direction" if not prepared_magic.is_empty() else str(screen.state.request.get("kind", ""))
+
+
+func requires_line() -> bool:
+	return not prepared_magic.is_empty() or direction_verb in ["Fire", "Throw"]
+
+
+## Don't silently round a click on the map into a missed ranged attack.
+## Aiming into darkness and throwing food to a pet remain possible.
+func aim_error(cell: Vector2i) -> String:
+	if not requires_line():
+		return ""
+	if cell == screen.state.map.hero and direction_verb in ["Fire", "Throw"]:
+		return "Aim away from yourself"
+	if not in_line(cell - screen.state.map.hero):
+		return "Aim straight or diagonally"
+	if direction_verb in ["Fire", "Throw"] and CellActions._hostile(screen.state, cell):
+		return CellActions.shot_obstacle(screen.state, cell).get("obstacle", "")
+	return ""
+
+
+static func in_line(delta: Vector2i) -> bool:
+	return delta.x == 0 or delta.y == 0 or absi(delta.x) == absi(delta.y)
+
+
+## Only a button or pinned wand supplies the object. Manual z and item
+## letters stay on the original NetHack path, including direction prompts.
+func try_aim_wand(request: Dictionary) -> bool:
+	if _pending_wand == 0 or request.get("kind") in ["busy", ""]:
+		return false
+	var item := screen.quick_items.find_item(_pending_wand)
+	_pending_wand = 0
+	if item.is_empty() or request.get("kind") != "yn" or not str(request.get("query", "")).contains("want to zap?"):
+		return false
+	prepared_magic = {"wand": item.objectId, "name": ItemText.card_name(item), "selector": char(int(item.selector))}
+	_prepared_menu = request
+	clear_hover()
+	screen.world.preview_direction(_mouse_cell, true)
+	screen.dialogs.show_aim(prepared_magic)
+	return true
+
+
+func prepare_spell(row: Dictionary) -> void:
+	prepared_magic = row
+	_prepared_menu = screen.state.request
+	clear_hover()
+	# A creature menu supplies an initial preview, never an answer.
+	# A different click, a direction key and cancellation all stay live.
+	var target := _spell_target
+	var aligned := false
+	if target != Wayfinding.NONE and CellActions._hostile(screen.state, target):
+		_mouse_cell = target
+		aligned = in_line(target - screen.state.map.hero)
+		screen.hud.inspector.show_cell(target, screen.world.screen_of_cell(target))
+	screen.world.preview_direction(_mouse_cell, true, _mouse_cell == Wayfinding.NONE or aligned)
+	screen.dialogs.show_aim(row, aligned)
+
+
+## A native spell or wand direction prompt comes after the cost. In
+## particular, ESC on a spell can release it at the hero (spelleffects).
+func spent_magic() -> String:
+	return _magic_command if screen.state.request.get("kind") == "direction" else ""
+
+
+func cancel_target() -> void:
+	if screen.state.answer_pending:
+		return
+	if spent_magic() == "cast":
+		# Never send an apparently harmless mouse or pad cancellation here.
+		return
+	cancel_automation()
+	if not prepared_magic.is_empty():
+		screen.state.answer_pending = true
+	screen.send_keycode(27)
+
+
+func _release_magic(key: String, menu: Dictionary) -> void:
+	if not is_same(menu, screen.state.request) or prepared_magic.is_empty() or screen.state.answer_pending:
+		return
+	# A failed spell or an unidentified wand with no direction prompt
+	# must not turn the chosen direction into an extra step.
+	if prepared_magic.has("wand"):
+		var item := screen.quick_items.find_item(int(prepared_magic.wand))
+		if item.is_empty() or char(int(item.selector)) != prepared_magic.selector:
+			cancel_target()
+			return
+	screen.state.answer_pending = true
+	_wait_for_steps([{"kind": "direction", "keys": key}])
+	screen.send_keys(str(prepared_magic.selector))
 
 
 ## The mouse and controller should offer exactly what NetHack lists.
 ## Classic keyboard answers still go to NetHack unchanged.
 func answer_direction(key: String) -> void:
-	if key == "" or screen.state.request.get("kind") != "direction" or screen.state.answer_pending:
+	if key == "" or input_kind() != "direction" or screen.state.answer_pending:
+		return
+	if not prepared_magic.is_empty():
+		var cast := _release_magic.bind(key, screen.state.request)
+		if prepared_magic.has("wand") or str(prepared_magic.name) in ["force bolt", "magic missile", "finger of death", "sleep", "drain life", "slow monster", "cancellation", "polymorph"]:
+			if key == ".":
+				var verb := "Zap yourself" if prepared_magic.has("wand") else "Cast %s on yourself" % prepared_magic.name
+				screen.dialogs.confirm_action({"id": "self", "target": screen.state.map.hero, "label": verb, "danger": "serious"}, cast)
+				return
+			var index := screen.state.dirchars.find(key)
+			if index >= 0 and index < 8:
+				var target: Vector2i = screen.state.map.hero + GameState.DIRECTION_ORDER[index]
+				if screen.state.map.is_visible(target) and CellActions.is_friendly(screen.state.map.cell(target)):
+					screen.dialogs.confirm_action({"id": "attack", "target": target, "danger": "serious"}, cast)
+					return
+		cast.call()
 		return
 	var query := str(screen.state.request.get("query", ""))
 	if not screen.state.offers_direction(query, key):
-		screen.hud.feed.flash_notice("Choose %s." % _direction_words(screen.state.offered_directions(query)))
+		screen.hud.feed.prompt_hint("Choose %s." % _direction_words(screen.state.offered_directions(query)))
+		return
+	if key == "." and direction_verb in ["Fire", "Throw"]:
+		screen.hud.feed.prompt_hint("Aim away from yourself.")
+		return
+	if direction_verb == "Fire":
+		var index := screen.state.dirchars.find(key)
+		if index >= 0 and index < 8:
+			var target := CellActions.friendly_in_line(screen.state, GameState.DIRECTION_ORDER[index])
+			if target != Wayfinding.NONE:
+				screen.dialogs.confirm_action({"id": "attack", "target": target, "danger": "serious"},
+						_send_direction.bind(key, screen.state.request))
+				return
+	_send_direction(key, screen.state.request)
+
+
+func _send_direction(key: String, request: Dictionary) -> void:
+	if not is_same(request, screen.state.request) or screen.state.answer_pending:
 		return
 	screen.state.answer_pending = true
 	screen.send_keys(key)
@@ -402,9 +563,9 @@ func _direction_words(keys: String) -> String:
 	for ch in keys:
 		var index := screen.state.dirchars.find(ch)
 		if ch == "<":
-			words.append("up")
+			words.append("the ceiling")
 		elif ch == ">":
-			words.append("down")
+			words.append("the floor")
 		elif ch == ".":
 			words.append("yourself")
 		elif index >= 0 and index < 8:
@@ -420,6 +581,8 @@ func _direction_words(keys: String) -> String:
 signal move_mode_changed(mode: String)
 var move_mode := "walk":
 	set(value):
+		if move_mode == "fight" and value != move_mode:
+			screen.hud.feed.clear_prompt_hint()
 		move_mode = value
 		clear_hover()
 		move_mode_changed.emit(value)
@@ -439,16 +602,17 @@ func _move_with_mode(delta: Vector2i) -> void:
 		return
 	if move_mode == "fight":
 		if absi(delta.x) > 1 or absi(delta.y) > 1:
-			screen.hud.feed.flash_notice("Choose a neighboring square or press Esc to cancel.")
+			screen.hud.feed.prompt_hint("Choose a neighboring square.")
 			return
 		move_mode = "walk"
 		var target := screen.state.map.cell(screen.state.map.hero + delta)
 		if CellActions.is_friendly(target):
-			screen.dialogs.confirm_action({"id": "attack", "label": "Attack", "danger": "serious"}, send_command.bind("F" + dir))
+			screen.dialogs.confirm_action({"id": "attack", "label": "Attack", "danger": "serious", "target": screen.state.map.hero + delta}, send_command.bind("F" + dir))
 		else:
 			send_command("F" + dir)
 	else:
-		# Rush: a capital vi key, or G + digit under number_pad.
+		# One native rush per selection, even if it stops short.
+		move_mode = "walk"
 		send_command(("G" + dir) if screen.state.number_pad else dir.to_upper())
 
 
@@ -456,7 +620,7 @@ func _move_with_mode(delta: Vector2i) -> void:
 ## for one; otherwise it would be read as an answer to the open prompt.
 func send_command(keys: String) -> bool:
 	if not screen.state.is_waiting_for_command():
-		screen.hud.feed.flash_notice("Finish the current prompt first.")
+		screen.hud.feed.prompt_hint("Finish the current prompt first.")
 		return false
 	screen.send_keys(keys)
 	return true
@@ -466,6 +630,13 @@ func send_command(keys: String) -> bool:
 ## NetHack wants the count after n ("n20s").
 func send_counted(count: int, keys: String) -> bool:
 	return send_command(screen.state.count_prefix(count) + keys)
+
+
+## Rest is still NetHack's interruptible search. Only the result on
+## the HUD is specific to the button, never to a manually typed count.
+func send_rest(turns: int) -> void:
+	if can_use_map_actions() and turns > 0:
+		screen.send_keys(screen.state.count_prefix(turns) + "s", turns)
 
 
 ## Pick only a stack that is still under the hero. NetHack itself handles
@@ -499,12 +670,51 @@ func _after_pickup(ok: bool, id: int, shortcut: int, cell: Vector2i) -> void:
 
 ## Mouse shortcuts and the pack use the same action list and the same
 ## guarded command path. Re-read it after a confirmation or a letter swap.
-func inspect_quick(index: int) -> void:
+func inspect_quick(index: int, destination := {}) -> void:
 	if not can_use_map_actions() or screen.dialogs.owns_input():
+		return
+	if screen.quick_items.spell_at(index) != "":
+		send_command("+")
 		return
 	open_ui("inventory")
 	if screen.dialogs.active is InventoryScreen:
-		screen.dialogs.active.choose_quick(index)
+		screen.dialogs.active.choose_quick(index, destination)
+
+
+func use_quick_spell(index: int, spell: String) -> void:
+	if not can_use_map_actions() or screen.dialogs.owns_input() or spell == "" or screen.quick_items.spell_at(index) != spell:
+		return
+	if send_command("Z"):
+		screen.quick_items.last_used = index
+		_quick_spell = spell
+
+
+## Resolve a shortcut against this cast's live menu. A missing spell,
+## insufficient Power or no chance of success leaves the choice open.
+func try_quick_spell(request: Dictionary, magic: Dictionary) -> bool:
+	var spell := _quick_spell
+	_quick_spell = ""
+	if not str(request.get("prompt", "")).to_lower().contains("cast"):
+		return false
+	# A cast selected from NetHack's extended command menu has no
+	# preceding literal Z key. The spell menu identifies it just as well.
+	_magic_command = "cast"
+	if spell == "":
+		return false
+	for row: Dictionary in magic.get("rows", []):
+		if row.get("name") != spell:
+			continue
+		if int(row.pwCost) > screen.state.status.energy() or int(row.failure) >= 100 or str(row.get("selector", "")) == "":
+			return false
+		if spell in SpellsScreen.DIRECTIONAL:
+			prepare_spell(row)
+		else:
+			screen.send_keys(str(row.selector))
+		return true
+	var index := screen.quick_items.ids.find(spell)
+	if index >= 0:
+		screen.quick_items.assign(index, 0)
+	return false
 
 
 func use_quick(index: int, id: int, verb: String) -> void:
@@ -548,13 +758,7 @@ func direction_name(step: Vector2i) -> String:
 
 
 func aim_quick(data: Dictionary, cell: Vector2i) -> void:
-	if screen.dialogs.owns_input():
-		return
-	if aim_obstacle(cell) != "":
-		return
-	var step := aim_step(cell - screen.state.map.hero)
-	var direction := screen.state.direction_key(step)
-	if step == Vector2i.ZERO or direction == "":
+	if screen.dialogs.owns_input() or not can_use_map_actions() or not screen.state.map.is_explored(cell):
 		return
 	var item := screen.quick_items.item_at(int(data.quick_slot))
 	if item.is_empty() or int(item.objectId) != int(data.inventory_slot.objectId):
@@ -566,7 +770,13 @@ func aim_quick(data: Dictionary, cell: Vector2i) -> void:
 	var answers := []
 	if keys.length() > 1:
 		answers.append({"kind": "item", "keys": keys.substr(1)})
-	answers.append({"kind": "direction", "keys": direction})
+	if data.aim != "zap" or not ItemActions.undirected_wand(item):
+		if aim_obstacle(cell) != "":
+			return
+		var direction := screen.state.direction_key(aim_step(cell - screen.state.map.hero))
+		if direction == "":
+			return
+		answers.append({"kind": "direction", "keys": direction})
 	send_sequence(keys[0], answers)
 
 
@@ -580,6 +790,17 @@ func execute_item(id: int, verb: String, amount := 0) -> bool:
 		if action.id != verb:
 			continue
 		var keys := str(action["keys"])
+		if verb == "fire-one":
+			return send_counted(1, "f")
+		if verb == "quaff":
+			# Answer only for the bottle the player chose.
+			return send_sequence("q", [{"kind": "item", "prompt": "What do you want to drink?",
+				"keys": keys.substr(1), "bottle": true}])
+		if verb == "zap" and not ItemActions.undirected_wand(item):
+			if not send_command("z"):
+				return false
+			_pending_wand = id
+			return true
 		if verb == "drop" and amount > 0 and amount < int(item.get("quantity", 1)):
 			keys = "d" + str(amount) + keys.substr(1)
 		if verb in ["wear", "takeoff"]:
@@ -768,6 +989,11 @@ var _sequence_running := false
 func send_sequence(first: String, steps: Array, then := Callable(), on_end := Callable()) -> bool:
 	if not send_command(first):
 		return false
+	_wait_for_steps(steps, then, on_end)
+	return true
+
+
+func _wait_for_steps(steps: Array, then := Callable(), on_end := Callable()) -> void:
 	_finish_sequence(false)
 	_sequence = steps.duplicate()
 	_sequence_then = then
@@ -775,7 +1001,6 @@ func send_sequence(first: String, steps: Array, then := Callable(), on_end := Ca
 	_sequence_running = true
 	if not screen.state.request_changed.is_connected(_on_request_for_sequence_step):
 		screen.state.request_changed.connect(_on_request_for_sequence_step)
-	return true
 
 
 func _on_request_for_sequence_step(request: Dictionary) -> void:
@@ -790,8 +1015,19 @@ func _on_request_for_sequence_step(request: Dictionary) -> void:
 		return
 	if _sequence.is_empty():
 		return  # the player handles whatever NetHack asks next
+	if _decline_water(_sequence[0], request):
+		screen.send_keys("n")
+		return
 	if _step_matches(_sequence[0], request):
 		var step: Dictionary = _sequence[0]
+		if kind == "map_target" and step.has("target"):
+			if not CellActions.can_name_pet(screen.state, step.target, step.actor):
+				_finish_sequence(false)
+				screen.send_keycode(27)
+				return
+			_sequence.pop_front()
+			screen.send_map_click(step.target)
+			return
 		if step.has("pick_ids") or step.has("pick_text"):
 			var picked := _pick_rows(step, request)
 			if picked == "":
@@ -804,6 +1040,10 @@ func _on_request_for_sequence_step(request: Dictionary) -> void:
 			return
 		_sequence.pop_front()
 		screen.send_keys(str(step.keys))
+		return
+	if _sequence[0].has("check_box"):
+		# A different question ends the shortcut. Never accept a disarm.
+		_finish_sequence(false)
 		return
 	if kind == "yn" and choices != "":
 		return  # a real yes/no first: the player answers it
@@ -870,9 +1110,24 @@ static func _pick_rows(step: Dictionary, request: Dictionary) -> String:
 	return ""
 
 
+## When drinking a particular bottle, NetHack can ask about a nearby
+## water source first. Decline just that source and keep waiting for the
+## item prompt. A manual q still presents both choices.
+static func _decline_water(step: Dictionary, request: Dictionary) -> bool:
+	return step.get("bottle", false) and request.get("kind") == "yn" and request.get("choices") == "yn" \
+		and request.get("query") in ["Drink from the fountain?", "Drink from the sink?", "Drink the water around you?"]
+
+
 static func _step_matches(step: Dictionary, request: Dictionary) -> bool:
 	var want := str(step.kind)
 	var kind := str(request.get("kind", ""))
+	if step.has("check_box"):
+		var text := str(request.get("query", "")).replace("  ", " ")
+		return kind == "yn" and request.get("choices") == "ynq" and text.begins_with("There is ") \
+				and text.ends_with(" here. Check it for traps?") \
+				and text.get_slice(" containing ", 0).get_slice(" here.", 0).ends_with(" " + str(step.check_box))
+	if step.has("prompt") and not str(request.get("query", request.get("prompt", ""))).begins_with(step.prompt):
+		return false
 	# Items are asked for either as a question or as a pick-one menu.
 	return (want == "item" and (kind == "menu" or (kind == "yn" and str(request.get("choices", "")) == ""))) or want == kind
 
@@ -884,6 +1139,14 @@ var _typed_extcmd := false
 
 
 func note_sent(text: String) -> void:
+	single_shot = text == screen.state.count_prefix(1) + "f"
+	direction_verb = "Fire" if single_shot else DIRECTION_VERBS.get(text, "")
+	if direction_verb == "Fire":
+		screen.quick_items.note_fire()
+	if text in ["Z", "#cast\n"]:
+		_magic_command = "cast"
+	elif text in ["z", "#zap\n"]:
+		_magic_command = "zap"
 	var at := text.find("#")
 	if at >= 0 and text.find("\n", at) > at + 1:
 		_typed_extcmd = true
@@ -895,7 +1158,7 @@ func will_answer(request: Dictionary) -> bool:
 	if str(request.get("kind", "")) == "extcmd" and _typed_extcmd:
 		_typed_extcmd = false
 		return true
-	if _sequence_running and not _sequence.is_empty() and _step_matches(_sequence[0], request):
+	if _sequence_running and not _sequence.is_empty() and (_step_matches(_sequence[0], request) or _decline_water(_sequence[0], request)):
 		return true
 	var kind := str(request.get("kind", ""))
 	return _equipment_running and _equipment_letter != "" and _step_matches({"kind": "item"}, request)
@@ -936,10 +1199,117 @@ func send_with_direction(command: String, dir: String) -> bool:
 
 
 func run_cell_action(cell: Vector2i, action: Dictionary) -> void:
+	# Choosing Check for traps already specifies the only box here. If
+	# there are several, leave the native container selection untouched.
+	if action.get("id") == "untrap-here" and action.has("box"):
+		if not can_use_map_actions() or cell != screen.state.map.hero:
+			return
+		for current in CellActions.for_cell(screen.state, cell):
+			if current.get("box") == action.box and current.get("noun") == action.noun:
+				send_sequence("#untrap\n", [{"kind": "direction", "keys": "."},
+					{"kind": "yn", "check_box": action.noun, "keys": "y"}])
+				return
+		return
 	if action.has("dir") and action.has("command"):
 		send_with_direction(str(action.command), str(action.dir))
 		return
 	match str(action.id):
+		"struggle":
+			if can_use_map_actions() and cell == screen.state.map.hero:
+				var escape := CellActions.struggle(screen.state)
+				if not escape.is_empty() and escape.at == action.at and escape.step == action.step:
+					send_command(screen.state.direction_key(escape.step))
+		"descend-shaft":
+			var state := screen.state
+			if can_use_map_actions() and cell == state.map.hero and not state.map.blind \
+					and action.trap in Terrain.SHAFTS and Terrain.classify(state.map.cell(cell)).cmap == action.trap:
+				send_command(">")
+		"quaff-fountain", "quaff-sink":
+			# Declining this square's water falls through to the normal
+			# potion picker. Close only that picker for this single action.
+			send_sequence("q", [{"kind": "item", "prompt": "What do you want to drink?", "keys": char(27)}])
+		"cast":
+			if can_use_map_actions() and CellActions._hostile(screen.state, cell) and send_command("Z"):
+				_spell_target = cell
+		"name-pet":
+			if can_use_map_actions() and CellActions.can_name_pet(screen.state, cell, action.actor):
+				send_sequence("#name\n", [{"kind": "menu", "pick_text": "a monster"},
+					{"kind": "map_target", "target": cell, "actor": action.actor}])
+		"melee":
+			var state := screen.state
+			if can_use_map_actions() and CellActions.can_melee(state, action.destination, action.actor) \
+					and state.direction_key(action.destination - state.map.hero) == action.keys:
+				send_command(action.keys)
+		"dig-boulder", "ready-pick":
+			if can_use_map_actions():
+				var dig := CellActions.boulder_tool(screen.state, cell)
+				if not dig.is_empty() and dig.id == action.id and dig.tool == action.tool and dig.direction == action.direction:
+					if dig.id == "ready-pick":
+						execute_item(dig.tool, "wield")
+					else:
+						send_with_direction("a" + dig.selector, dig.direction)
+		"check-health":
+			if can_use_map_actions():
+				var check := CellActions.health_check(screen.state, cell)
+				if not check.is_empty() and check.actor == action.actor and check.tool == action.tool and check.direction == action.direction:
+					send_with_direction(check.apply, check.direction)
+		"swap-weapon":
+			var state := screen.state
+			if can_use_map_actions() and CellActions.can_melee(state, cell, action.actor) \
+					and CellActions.alternate_weapon(state).get("objectId") == action.weapon:
+				execute_item(int(action.weapon), "swap")
+		"line-up":
+			if can_use_map_actions():
+				var move := CellActions.line_up(screen.state, cell)
+				if not move.is_empty() and move.actor == action.actor and move.destination == action.destination:
+					send_command(move.keys)
+		"fire-target", "fire-one-target":
+			if can_use_map_actions():
+				var shot := CellActions.fire_at(screen.state, cell)
+				if not shot.is_empty() and shot.actor == action.actor and shot.ammo == action.ammo and shot.direction == action.direction:
+					var count := screen.state.count_prefix(1) if action.id == "fire-one-target" else ""
+					send_with_direction(count + "f", shot.direction)
+		"pass-pet":
+			var state := screen.state
+			if can_use_map_actions() and CellActions.can_pass_pet(state, action.destination, action.actor) \
+					and state.direction_key(action.destination - state.map.hero) == action.keys:
+				send_command(action.keys)
+		"search-many":
+			if can_use_map_actions() and screen.state.wayfinding.can_search_many():
+				send_counted(10, "s")
+		"rest":
+			send_rest(20)
+		"bend":
+			if can_use_map_actions():
+				var state := screen.state
+				var bend := state.wayfinding.bend_path(state.map.hero)
+				if not bend.is_empty() and bend.back() == action.destination and bend[0] - state.map.hero == action.step:
+					if bend.size() == 1:
+						send_command(state.direction_key(action.step))
+					else:
+						screen.send_map_click(action.destination)
+		"follow", "run-on":
+			if can_use_map_actions() and screen.state.wayfinding.passage_ahead(action.step) == action.destination:
+				var current := CellActions.follow_passage(screen.state, action.destination)
+				if current.is_empty():
+					return
+				if action.id == "run-on":
+					if current.can_run:
+						send_command("G" + screen.state.direction_key(current.step))
+				elif current.keys == "":
+					screen.send_map_click(current.destination)
+				else:
+					send_command(current.keys)
+		"next-wall":
+			if can_use_map_actions() and screen.state.wayfinding.next_wall() == action.destination:
+				screen.send_map_click(action.destination)
+		"approach":
+			# Recheck when acting from a menu. Walking never queues a
+			# search, an attempt to open the door or a kick.
+			if can_use_map_actions() and screen.state.map.is_explored(cell):
+				var current := CellActions.click_intent(screen.state, cell)
+				if current.id == "approach" and current.destination == action.destination:
+					screen.send_map_click(current.destination)
 		"travel":
 			if screen.state.is_waiting_for_command():
 				screen.send_map_click(cell)

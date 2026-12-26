@@ -27,6 +27,10 @@ func run() -> void:
 	expect(not described.is_empty(), "farlook describes the kitten")
 	await wait_for_command_prompt()
 	await screenshot("look-result")
+	var callout := game.feedback._callout
+	expect(is_instance_valid(callout) and callout.get_meta("cell") == pet, "the answer stays on the kitten, even after NetHack returns the cursor to the hero")
+	if is_instance_valid(callout):
+		expect(not callout.get_global_rect().has_point(game.world.screen_of_cell(game.state.map.hero)), "the result leaves the hero visible")
 
 	pet = _pet_cell()
 	await click_cell(pet, MOUSE_BUTTON_RIGHT)
@@ -76,12 +80,21 @@ func run() -> void:
 	await click_at(canvas.get_global_rect().position + game.hud.minimap.local_of_cell(near))
 	await get_tree().create_timer(0.3).timeout
 	expect(events_named("bridge_map_click_accepted", since).is_empty() and game.state.map.hero == start, "a minimap click next to the hero is ignored")
+	var hover := InputEventMouseMotion.new()
+	hover.position = _window_point(canvas.get_global_rect().position + game.hud.minimap.local_of_cell(target))
+	hover.global_position = hover.position
+	Input.parse_input_event(hover)
+	await get_tree().create_timer(0.2).timeout
+	expect(game.hud.minimap._title.text.begins_with("Travel") and not game.hud.minimap._preview.is_empty() and game.state.map.hero == start, "hovering shows the distance and route without starting the trip")
+	expect(game.world._route_target == target and not game.world._preview_walls, "the same route appears on the board")
+	await screenshot("preview-travel")
 	mark()
 	await click_at(canvas.get_global_rect().position + game.hud.minimap.local_of_cell(target))
 	await wait_for_named("bridge_map_click_accepted")
 	await wait_for_command_prompt()
 	note("minimap travel %s -> %s (target %s)" % [start, game.state.map.hero, target])
 	expect(game.state.map.hero != start, "minimap click moved the hero")
+	expect(game.world._route_target == Wayfinding.NONE, "the route clears after travel")
 	await screenshot("after-minimap-travel")
 
 

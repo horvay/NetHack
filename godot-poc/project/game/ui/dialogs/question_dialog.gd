@@ -17,6 +17,7 @@ var item_mode := false
 var default_choice := ""
 var _safe_button: Button
 var _labels: Dictionary = CHOICE_LABELS
+var _trap_step := false
 var _search: LineEdit
 var _first_match: ItemRow
 var _default_button: Button
@@ -33,6 +34,10 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 	card_width = 640.0 if item_mode else 520.0
 	set_title(parsed.question)
 	_labels = labels_for(parsed.question)
+	var text := str(parsed.question).to_lower()
+	_trap_step = choices == ["y", "n"] and (text.begins_with("really step into that ") or text.begins_with("really step onto that "))
+	if _trap_step:
+		_labels.merge({"n": "Cancel", "y": "Step"}, true)
 	if item_mode:
 		_build_item_picker(parsed)
 	else:
@@ -45,12 +50,29 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 			set_title("Quit without saving?", "This ends the run. Choose Keep playing to go back and save instead.")
 		elif parsed.question.to_lower() == "really save?":
 			set_title("Save and exit?", "You can continue this adventure from the title screen.")
+		elif parsed.question.to_lower().ends_with("here; force its lock?"):
+			var name := str(parsed.question).trim_prefix("There is ").trim_suffix(" here; force its lock?")
+			match request.get("force_method", ""):
+				"pry":
+					set_title(ItemText.sentence(name), "Prying can break your blade.")
+					_labels.y = "Pry open"
+				"bash":
+					set_title(ItemText.sentence(name), "Bashing can destroy the box and its contents.")
+					_labels.y = "Bash open"
 		# Keep questions out of the player's way, with room for long choices.
 		resized.connect(_place_question)
 		ready.connect(_place_question)
 		card.resized.connect(_place_question)
 		if parsed.question.to_lower().contains("want to pray"):
 			_build_prayer_facts()
+		elif parsed.question.to_lower() in ["really step into that hole?", "really step onto that trap door?", "really step into that trap door?"]:
+			var risk := UiTheme.caption(FALL_RISK, UiTheme.WARN, 19)
+			risk.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			body.add_child(risk)
+		elif parsed.question.to_lower() == "drink from the fountain?":
+			var risk := UiTheme.caption("May summon monsters.", UiTheme.WARN, 19)
+			risk.name = "FountainRisk"
+			body.add_child(risk)
 		_build_choices()
 	var cancel: Button = null
 	# Cancel only when no answer already says "no" (Esc still cancels).
@@ -65,7 +87,8 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 func _place_question() -> void:
 	# CenterContainer shifts by half the top inset. Leave the bottom
 	# controls clear even when the question wraps at large UI sizes.
-	center.offset_top = clampf(get_viewport_rect().size.y - card.size.y - 260, 0, 260)
+	var offset := 290.0 if _labels.y in ["Check for traps", "Disarm", "Try to disarm"] else 260.0
+	center.offset_top = clampf(get_viewport_rect().size.y - card.size.y - 260, 0, offset)
 
 
 ## Answer labels that say what each letter does for this question (shop
@@ -73,10 +96,22 @@ func _place_question() -> void:
 static func labels_for(question: String) -> Dictionary:
 	var q := question.to_lower()
 	var labels := CHOICE_LABELS.duplicate()
-	if q.begins_with("really quit"):
+	if q == "drink from the fountain?":
+		labels.y = "Drink"
+	elif q.ends_with("write with?"):
+		labels["-"] = "Use bare hands"
+	elif q.begins_with("really quit"):
 		labels.merge({"y": "End run", "n": "Keep playing"}, true)
 	elif q == "really save?":
 		labels.merge({"y": "Save and exit", "n": "Keep playing"}, true)
+	elif q.ends_with("here; force its lock?"):
+		labels.merge({"y": "Force lock", "n": "Skip", "q": "Cancel"}, true)
+	elif q.ends_with("check it for traps?"):
+		labels.merge({"y": "Check for traps", "n": "Skip", "q": "Cancel"}, true)
+	elif q == "disarm it?":
+		labels.merge({"y": "Try to disarm", "q": "Leave it"}, true)
+	elif q.begins_with("disarm this "):
+		labels.merge({"y": "Disarm", "n": "Skip", "q": "Cancel"}, true)
 	elif q.ends_with("sell it?") or q.contains("sell them?"):
 		labels.merge({"y": "Sell", "n": "Don't sell", "a": "Sell all the rest", "q": "Stop selling"}, true)
 	elif q.contains("in credit for"):
@@ -152,34 +187,45 @@ func _build_choices() -> void:
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 8)
 	body.add_child(grid)
-	for ch in choices:
+	# Match the fallback and jump dialogs. The native letters, default
+	# and Escape handling stay unchanged.
+	var displayed := choices.duplicate()
+	if _trap_step:
+		displayed.reverse()
+	elif request.get("query") == "Disarm it?" and displayed == ["y", "n", "q"]:
+		# After discovery, n and q both leave the trap in place.
+		# Both manual keys still work. Keep the engine's default.
+		displayed.erase("n")
+	for ch in displayed:
 		var label: String = _labels.get(ch, ch)
 		var button := Button.new()
 		button.theme_type_variation = "ChoiceButton"
 		button.focus_mode = Control.FOCUS_ALL
-		button.text = "%s   %s" % [label, ch] if label != ch else ch
-		button.custom_minimum_size = Vector2(150, 52)
-		if ch == "y" and label == "End run":
+		button.text = "%s   %s" % [label, ch] if label != ch and not GamepadRouter.active and Motion.key_hints() else label
+		button.custom_minimum_size = Vector2(150, 60 if default_choice in choices else 52)
+		grid.add_child(button)
+		if ch == "y" and (_trap_step or label in ["End run", "Try to disarm"]):
 			button.add_theme_color_override("font_color", UiTheme.BAD)
 		if ch == default_choice:
-			# NetHack's default: a warm fill (gold borders mean focus), and
+			# NetHack's default has a warm fill and
 			# "default" under the label.
 			button.add_theme_stylebox_override("normal", UiTheme.button_style(Color("3a2e14"), Color(1, 1, 1, 0.07), 8))
-			var caption := Label.new()
-			caption.text = "default"
-			caption.add_theme_font_size_override("font_size", 11)
-			caption.add_theme_color_override("font_color", Color(UiTheme.GOLD, 0.8))
-			caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			caption.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-			caption.grow_horizontal = Control.GROW_DIRECTION_BOTH
-			caption.offset_top = -15
-			caption.offset_bottom = -1
+			for style in ["normal", "hover", "pressed"]:
+				var background := button.get_theme_stylebox(style).duplicate() as StyleBox
+				background.content_margin_bottom = 23
+				button.add_theme_stylebox_override(style, background)
+			var caption := UiTheme.caption("Default", UiTheme.GOLD, 15)
+			caption.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+			caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			caption.offset_top = -26
+			caption.offset_bottom = -4
 			button.add_child(caption)
 			_default_button = button
 		if ch == "n" or (ch == default_choice and default_choice != "y" and _safe_button == null):
 			_safe_button = button
 		button.pressed.connect(_answer.bind(ch))
-		grid.add_child(button)
+	if GamepadRouter.active and (choices.has("n") or choices.has("q")):
+		footer.add_child(UiTheme.caption("A  Choose   ·   B  Cancel", UiTheme.INK_DIM, 17))
 
 
 func _build_item_picker(parsed: Dictionary) -> void:
@@ -336,6 +382,10 @@ func handle_key(event: InputEventKey) -> bool:
 	return true
 
 
+const FALL_RISK := "You may fall to a lower level and lose health."
+const PRAYER_RISK := "Prayer takes 3 turns. Enemies may still hit you."
+
+
 ## Before praying: the hero's hit points and current states, and when they
 ## last prayed (from the message log). Never the prayer timeout or luck.
 func _build_prayer_facts() -> void:
@@ -355,10 +405,14 @@ func _build_prayer_facts() -> void:
 			last = "turn %d" % int(entry.get("turn", 0))
 	var box := VBoxContainer.new()
 	box.name = "PrayerFacts"
+	var risk := UiTheme.caption(PRAYER_RISK, UiTheme.WARN, 19)
+	risk.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	risk.add_theme_font_override("font", UiTheme.bold_font())
+	box.add_child(risk)
 	box.add_theme_constant_override("separation", 4)
 	var lines: Array = []
 	lines.append("Hit points %d of %d%s" % [hp, hp_max, ("   ·   " + ", ".join(states)) if not states.is_empty() else ""])
-	lines.append(("You last prayed%s on %s." % [(" to " + god) if god != "" else "", last]) if last != "" else "You haven't prayed this game (as far as your log goes).")
+	lines.append(("You last prayed%s on %s." % [(" to " + god) if god != "" else "", last]) if last != "" else "No previous prayer in your log.")
 	for text in lines:
 		var label := Label.new()
 		label.text = text

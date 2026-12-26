@@ -12,7 +12,9 @@ func run() -> void:
 	var title := app.title as TitleScreen
 	_fits(title.menu, "title menu")
 	await screenshot("fresh-install")
-	await click_control(title.menu.get_child(0))
+	var first: Button = title.menu.get_child(0)
+	# The caption at the right edge is part of the very first click.
+	await click_at(first.get_global_rect().position + first.size * Vector2(0.86, 0.5))
 	await _settle()
 	var creation := app.title as CharacterCreation
 	if not expect(creation != null, "New adventure opens the hero chooser"):
@@ -22,15 +24,26 @@ func run() -> void:
 	_fits(creation.back, "Back")
 	_fits(creation.name_field, "Name")
 	_fits(creation.role_blurb, "Role description")
+	_fits(creation._gear, "Starting gear")
+	expect(creation._gear_names[0].text == "Spear" and creation._gear_names[1].text == "Small shield", "starting weapon and shield shown")
 	expect(creation._role_buttons.size() == CharacterOptions.ROLES.size(), "all roles are present")
 	expect(creation._choices.gender.Mal.disabled and not creation._choices.gender.Fem.disabled, "the Valkyrie is female")
+	# The pointer may already rest over another role after New adventure.
+	var hover := InputEventMouseMotion.new()
+	hover.position = _window_point(creation._role_buttons.Ran.get_global_rect().get_center())
+	hover.global_position = hover.position
+	Input.parse_input_event(hover)
 	await screenshot("recommended-hero")
+	expect(creation._role_buttons.Ran.tooltip_text.is_empty(), "another role’s advice cannot cover the selected portrait")
+	expect(creation._role_buttons.Ran.is_hovered() and not creation._role_buttons.Ran.button_pressed and creation._role_buttons.Val.button_pressed, "the checked role stays selected under another hover")
 	await click_control(creation._choices.race.Dwa)
 	await _settle()
 	expect(creation.selection.align == "Law" and creation._choices.align.Neu.disabled, "dwarven Valkyrie is lawful")
 	var old_name: String = creation.selection.name
 	await click_control(creation._roll)
 	expect(creation.selection.name != old_name, "random name button offers a different name")
+	var spear := creation._gear_icons[0].texture
+	expect(spear == TileResolver.shared().texture("dwarvish-spear"), "the starting spear reflects the race")
 	await screenshot("dwarven-valkyrie")
 	mark()
 	await click_control(creation.begin)
@@ -60,6 +73,7 @@ func run() -> void:
 		await click_cell(target)
 		await wait_for_command_prompt(4.0)
 		expect(game.state.map.hero == target and game.state.status.turn() == turn + 1, "one click in the dungeon walks one step")
+		expect(ItemText.icon(ItemText.equipped(game.state, 0x100), game.state) == spear, "the preview shows the same spear as the live game")
 		await screenshot("first-step")
 	await click_control(game.hud.action_bar._buttons.inventory)
 	await _settle()

@@ -9,6 +9,9 @@ signal finished(summary: Dictionary)
 var session: NetHackSession
 var state := GameState.new()
 var quick_items := QuickItems.new()
+## Inventory letters in the order the player saw them on this run.
+var pack_positions: Array[int] = []
+var feedback := FeedbackDirector.new()
 var danger: DangerAlert
 var status_announcer: StatusAnnouncer
 var status_effects: StatusScreenEffects
@@ -33,7 +36,7 @@ func _ready() -> void:
 	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var backdrop_material := ShaderMaterial.new()
 	backdrop_material.shader = load("res://game/world/world_backdrop.gdshader")
-	backdrop_material.set_shader_parameter("cavern", preload("res://assets/scenery/chasm.png"))
+	backdrop_material.set_shader_parameter("cavern", preload("res://assets/scenery/vault.png"))
 	backdrop.material = backdrop_material
 	backdrop_layer.add_child(backdrop)
 
@@ -54,6 +57,7 @@ func _ready() -> void:
 	hud.name = "Hud"
 	add_child(hud)
 	hud.setup(self)
+	quick_items.quiver_empty.connect(hud.feed.empty_quiver)
 
 	dialogs = DialogHost.new()
 	dialogs.name = "Dialogs"
@@ -70,14 +74,17 @@ func _ready() -> void:
 		if pad:
 			input_router.clear_hover()
 		hud.action_bar.relabel()
+		hud.feed.relabel()
+		hud.pile_peek.relabel()
 		dialogs.relabel_banner())
 	if App.instance:
 		App.instance.settings.changed.connect(hud.action_bar.relabel)
+		App.instance.settings.changed.connect(hud.pile_peek.relabel)
 
 	session.event_received.connect(_on_event)
 	session.events_drained.connect(state.end_batch)
 	state.game_over.connect(_on_game_over)
-	FeedbackDirector.new().attach(self)
+	feedback.attach(self)
 	EndChronicle.new().attach(self)
 	AudioDirector.new().attach(self)
 	# Hunger, low HP and deadly states, above everything (even open panels).
@@ -104,23 +111,40 @@ func _on_event(event: Dictionary) -> void:
 	state.apply(event)
 
 
-func send_keys(text: String) -> void:
+func send_keys(text: String, rest_turns := 0) -> void:
 	if state.is_waiting_for_command():
-		_note_command(text)
+		feedback.clear_callout()
+		state.wayfinding.begin_action()
+		_note_command(text, rest_turns)
 		input_router.note_sent(text)
 		state.answer_pending = true
+	elif state.request.get("kind") == "direction" and input_router.direction_verb in ["Open", "Fire", "Throw"]:
+		var index := state.dirchars.find(text)
+		state.last_direction = GameState.DIRECTION_ORDER[index] if index >= 0 and index < 8 else Vector2i.ZERO
+		world.actors.face_hero(state.last_direction)
+	elif text in [".", ",", ";", ":", "\n", "\r"] and dialogs.is_travel_target():
+		feedback.note_travel(state.cursor)
 	session.send_keys(text)
 
 
 ## A map click (travel, or a cell picked for NetHack's cursor).
 func send_map_click(cell: Vector2i) -> void:
 	if state.is_waiting_for_command():
+		feedback.clear_callout()
+		state.wayfinding.begin_action()
+		var delta := cell - state.map.hero
+		state.last_direction = delta if delta in GameState.DIRECTION_ORDER else Vector2i.ZERO
+		hud.exploration_tip.note_step(delta)
 		state.answer_pending = true
+	elif state.request.get("kind") == "map_target":
+		state.note_target(cell)
+		if dialogs.is_travel_target():
+			feedback.note_travel(cell)
 	session.send_map_click(cell, 1)
 
 
 ## Remembers which way a move or fight command points (F/G prefixes, counts).
-func _note_command(text: String) -> void:
+func _note_command(text: String, rest_turns: int) -> void:
 	# A count comes off first ("20" in vi-keys, "n20" under number_pad, where
 	# digits are directions and n is not a move), then one prefix.
 	var keys := text
@@ -128,18 +152,34 @@ func _note_command(text: String) -> void:
 		if keys.begins_with("n"):
 			keys = keys.substr(1).lstrip("0123456789")
 	else:
+		# The bounded passage button sends g<count><direction>.
+		# The prefix also requests a key before the count is read.
+		if keys.begins_with("g") and keys.length() > 2 and keys[1].is_valid_int():
+			keys = keys.substr(1)
 		keys = keys.lstrip("0123456789")
 	# get_count asks for a command after each digit, even when the
 	# entire counted command was sent together. A lone typed digit
 	# must still return control to the player.
 	if not keys.is_empty():
 		state.queued_count_inputs = text.length() - keys.length()
+	if keys in [":", ","]:
+		state.debris_here = false
+	if keys == ".":
+		hud.note_wait()
+	if keys == "s":
+		state.begin_search(rest_turns)
+		if rest_turns == 0:
+			world.pulse_search()
 	if keys.length() > 1 and keys[0] in ["F", "G", "g", "m"]:
 		keys = keys.substr(1)
+	state.last_direction = Vector2i.ZERO
 	if keys.length() >= 1:
 		var index := state.dirchars.find(keys[0].to_lower() if not state.number_pad else keys[0])
 		if index >= 0 and index < 8:
 			state.last_direction = GameState.DIRECTION_ORDER[index]
+			if text.length() == 1:
+				hud.exploration_tip.note_step(state.last_direction)
+				feedback.note_step(state.last_direction)
 
 
 func send_keycode(code: int) -> void:

@@ -44,6 +44,7 @@ func run() -> void:
 			await get_tree().process_frame
 		expect(game.state.map.pile(game.state.map.hero).size() == on_floor + 2, "the two splint mails were dropped (%d -> %d)" % [on_floor, game.state.map.pile(game.state.map.hero).size()])
 		await screenshot("drop-several")
+		expect(game.state.status.encumbrance().is_empty() and drop_view._load_label.text.is_empty(), "both the HUD and pack clear Burdened after dropping the armor")
 		await press(KEY_ESCAPE)
 		await get_tree().create_timer(0.3).timeout
 	# I stays NetHack's own (its class menu: u for the bill, x for used-up

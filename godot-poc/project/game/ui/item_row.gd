@@ -18,7 +18,7 @@ var always_show_quantity := false:
 		_restyle()
 var _icon: TextureRect
 var _name: Label
-var _check: Label
+var _check: Control
 var _price: Label
 
 
@@ -34,10 +34,11 @@ func _init() -> void:
 	row.add_theme_constant_override("separation", 10)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(row)
-	_check = Label.new()
-	_check.custom_minimum_size = Vector2(18, 0)
-	_check.add_theme_color_override("font_color", UiTheme.GOLD)
-	_check.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_check = Control.new()
+	_check.custom_minimum_size = Vector2(24, 24)
+	_check.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_check.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_check.draw.connect(_draw_check)
 	_check.visible = false
 	row.add_child(_check)
 	_icon = TextureRect.new()
@@ -109,7 +110,11 @@ func setup_plain(letter: String, text: String) -> void:
 
 
 ## Narrow transfer panes have to share space with the amount control.
-func wrap_name() -> void:
+func wrap_name(in_weapon_slot := false) -> void:
+	# The Gear heading already names the hand. Keep the price and
+	# enchantment, with the full native description available on hover.
+	if in_weapon_slot:
+		_name.text = ItemText.sentence(ItemText.short_name(item))
 	_name.add_theme_font_size_override("font_size", 17)
 	_name.size_flags_vertical = Control.SIZE_FILL
 	_name.custom_minimum_size.y = 44
@@ -144,10 +149,10 @@ func chosen_quantity() -> int:
 	return -1 if value >= stack_size else value
 
 
-## Shows a shop price tag ("5 zm"); 0 hides it.
+## Shows a shop price tag ("5 gold"); 0 hides it.
 func set_price(zorkmids: int) -> void:
 	_price.visible = zorkmids > 0
-	_price.text = "%d zm" % zorkmids
+	_price.text = "%d gold" % zorkmids
 	_price.tooltip_text = "Shop price"
 
 
@@ -156,10 +161,19 @@ func set_count(count: int) -> void:
 	count_label.text = "×%d" % count
 
 
+func _draw_check() -> void:
+	var box := Rect2(2, 2, 20, 20)
+	_check.draw_rect(box, UiTheme.TEAL if selected else Color("0b161b"))
+	if selected:
+		var tick := PackedVector2Array([Vector2(5, 12), Vector2(10, 17), Vector2(19, 7)])
+		_check.draw_polyline(tick, Color("0b2429"), 3.2, true)
+	else:
+		_check.draw_rect(box, UiTheme.INK_DIM, false, 1.75, true)
+
+
 func _restyle() -> void:
 	if _check:
-		_check.add_theme_color_override("font_color", UiTheme.TEAL if selected else UiTheme.INK_FAINT)
-		_check.text = "◆" if selected else "◇"
+		_check.queue_redraw()
 	if quantity_spin:
 		quantity_spin.visible = (selected or always_show_quantity) and stack_size > 1
 	if selected:

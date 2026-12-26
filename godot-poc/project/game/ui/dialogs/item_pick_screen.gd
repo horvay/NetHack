@@ -18,10 +18,13 @@ var slots: Array[InventorySlot] = []
 var picks := {}  # selector -> count (-1 = all)
 var _pending_count := ""
 var _detail: Label
+var _inspected: Dictionary = {}
 var _summary: Label
 var _answered := false
 var _cancel_button: Button
 var _has_hands := false
+var _identify := false
+var _confirm_button: Button
 
 
 ## True for a pick-one or pick-any menu whose every choice is an item in the
@@ -86,7 +89,13 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 		else:
 			title = "Your pack"
 	screen.state.next_menu_title = ""
-	set_title(title, "Click an item or press its letter." if how == PICK_ONE else "Pick the items, then confirm.")
+	# menu_identify silently truncates a multi-pick in pack order. Give
+	# it one choice per round. NetHack asks again if any uses remain.
+	_identify = how == PICK_ANY and title.to_lower().begins_with("what would you like to identify ")
+	if _identify:
+		set_title(title)
+	else:
+		set_title(title, "Click an item or press its letter." if how == PICK_ONE else "Pick the items, then confirm.")
 	_build()
 	if how == PICK_ANY:
 		_summary = Label.new()
@@ -94,9 +103,13 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 		_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		footer.add_child(_summary)
 		footer.move_child(_summary, 0)
-		add_footer_button("Clear", _clear)
+		if _identify:
+			_summary.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			_summary.clip_text = true
+		else:
+			add_footer_button("Clear", _clear)
 		add_footer_button("Cancel  Esc", _cancel)
-		add_footer_button("Confirm  Enter", _confirm, true)
+		_confirm_button = add_footer_button("Identify  Enter" if _identify else "Confirm  Enter", _confirm, true)
 		_update_summary()
 	else:
 		_cancel_button = add_footer_button("Cancel  Esc", _cancel)
@@ -199,10 +212,13 @@ func _build() -> void:
 
 
 func _describe(item: Dictionary) -> void:
-	_detail.text = "%s  ·  %s" % [char(int(item.get("selector", 0))), ItemText.display_name(item)]
+	_inspected = item
+	var key := char(int(item.get("selector", 0)))
+	# The selection is already named beside Identify.
+	_detail.text = " " if _identify and picks.size() == 1 and picks.has(key) else "%s  ·  %s" % [key, ItemText.display_name(item)]
 
 
-func _on_slot(slot: InventorySlot) -> void:
+func _on_slot(slot: InventorySlot, by_letter := false) -> void:
 	if _answered:
 		return
 	if how == PICK_ONE:
@@ -210,6 +226,8 @@ func _on_slot(slot: InventorySlot) -> void:
 		screen.send_keys(_pending_count + char(int(slot.item.get("selector", 0))))
 		close()
 	else:
+		if _identify and not by_letter and not slot.is_selected:
+			_clear()
 		_toggle(slot, not slot.is_selected)
 
 
@@ -225,13 +243,32 @@ func _toggle(slot: InventorySlot, on: bool) -> void:
 
 
 func _update_summary() -> void:
-	if _summary:
+	if not _summary:
+		return
+	if _identify:
+		if not _inspected.is_empty():
+			_describe(_inspected)
+		_confirm_button.disabled = picks.is_empty()
+		_summary.text = "Choose one item"
+		_summary.tooltip_text = ""
+		for slot in slots:
+			if slot.is_selected:
+				# Classic letters and select-all still allow a native multi-pick.
+				_summary.text = ItemText.display_name(slot.item)
+				if picks.size() > 1:
+					_summary.text = "First · %s  (+%d if possible)" % [_summary.text, picks.size() - 1]
+				_summary.tooltip_text = _summary.text
+				break
+	else:
 		_summary.text = "%d picked" % picks.size() if not picks.is_empty() else "Nothing picked"
 
 
 func _clear() -> void:
 	for slot in slots:
-		_toggle(slot, false)
+		slot.is_selected = false
+	picks.clear()
+	_pending_count = ""
+	_update_summary()
 
 
 func _confirm() -> void:
@@ -295,7 +332,7 @@ func handle_key(event: InputEventKey) -> bool:
 				# A count before a picked item's letter sets its count (tty).
 				_toggle(slot, true)
 			else:
-				_on_slot(slot)
+				_on_slot(slot, true)
 			return true
 	# NetHack's menu shortcuts in pick-any menus: , all, - none.
 	# NetHack's menu keys in pick-any menus: , . all, - none, @ ~ invert.

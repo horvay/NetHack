@@ -29,9 +29,21 @@ func run() -> void:
 		return
 	expect(get_viewport().gui_get_focus_owner() is InventorySlot, "inspection focuses the chosen item")
 	await screenshot("inspect")
+	expect(pack._detail.get_global_rect().end.y <= pack._detail_scroll.get_global_rect().end.y, "all wand actions fit at maximum interface size")
 	await press_pad(JOY_BUTTON_A)
 	expect(get_viewport().gui_get_focus_owner().name == "Action_zap", "A goes to the action without using it")
+	expect(pack._item_header.visible and pack._item_header.get_global_rect().end.y <= pack._detail_scroll.get_global_rect().position.y, "the wand stays in view above its actions")
+	expect("Zap" in pack._status.text and "Back" in pack._status.text and pack._close_button.text == "Close", "the hints describe activation and returning to the grid")
 	await screenshot("action")
+	await press_pad(JOY_BUTTON_DPAD_UP)
+	if not expect(get_viewport().gui_get_focus_owner().name == "Pin" and "Unpin" in pack._status.text, "the last pack action can remove the pin"):
+		await screenshot("pin-focus")
+		return
+	await press_pad(JOY_BUTTON_A)
+	expect("Pin shortcut" in pack._status.text and game.quick_items.item_at(1).is_empty(), "the hint changes even though focus stays put")
+	await press_pad(JOY_BUTTON_A)
+	expect("Unpin" in pack._status.text and game.quick_items.ids[1] == pack.selected.objectId, "pinning immediately offers Unpin")
+	await screenshot("repinned")
 	await press_pad(JOY_BUTTON_B)
 	expect(get_viewport().gui_get_focus_owner() is InventorySlot, "B steps back into the pack")
 	await press_pad(JOY_BUTTON_B)
@@ -41,6 +53,7 @@ func run() -> void:
 	menu = game.dialogs.active as QuickItemMenu
 	if not expect(menu != null and menu.buttons[2].has_focus() and menu._detail.text.contains("slot 3"), "empty shortcuts offer assignment"):
 		return
+	expect(menu.subtitle_label.text.ends_with("Assign"), "A offers assignment when the shortcut is empty")
 	await screenshot("empty")
 	await press_pad(JOY_BUTTON_A)
 	pack = game.dialogs.active as InventoryScreen
@@ -52,6 +65,8 @@ func run() -> void:
 	await press_pad(JOY_BUTTON_DPAD_RIGHT)
 	if not expect(ItemText.display_name(pack.selected).contains("light"), "moving the selection previews the wand of light"):
 		return
+	expect(pack._close_button.text == "Close" and "Cancel" in pack._status.text, "B only advertises cancellation while choosing a shortcut")
+	expect(pack.quick_bar.preview_item.objectId == pack.selected.objectId and game.quick_items.item_at(2).is_empty(), "the preview follows focus without assigning anything")
 	await screenshot("assign")
 	await press_pad(JOY_BUTTON_A)
 	expect(ItemText.display_name(game.quick_items.item_at(2)).contains("light"), "A pins the wand without zapping it")
@@ -69,6 +84,10 @@ func run() -> void:
 		return
 	await _trigger()
 	expect(game.state.request.get("kind") == "direction" and not game.dialogs.owns_input(), "the trigger cannot replace a direction prompt")
+	expect("Fire" in game.dialogs._pad_hint, "choosing a direction fires immediately")
+	var labels := game.dialogs.banner_chips.get_children().map(func(button: Button) -> String: return button.text)
+	expect("Ceiling  LB" in labels and "Floor  RB" in labels, "directions above and below cannot be confused with north and south")
+	expect(not game.hud.action_bar.keycaps.search.visible and not game.hud.action_bar.keycaps.inventory.visible, "only active aiming controls show pad badges")
 	await screenshot("aim")
 	mark()
 	await _axis(JOY_AXIS_LEFT_X, 1.0)
@@ -78,6 +97,7 @@ func run() -> void:
 	await _axis(JOY_AXIS_LEFT_X, 0.0)
 	expect(game.state.status.turn() == turn + 1 and game.state.map.hero == start, "one shot and no movement from a held stick")
 	expect(int(game.quick_items.item_at(0).get("quantity", 0)) == 11, "the quiver lost one arrow")
+	expect(game.hud.action_bar.keycaps.search.visible and game.hud.action_bar.keycaps.inventory.visible, "the map actions return after aiming")
 	await screenshot("fired")
 	await _axis(JOY_AXIS_LEFT_X, 1.0)
 	await _axis(JOY_AXIS_LEFT_X, 0.0)

@@ -43,7 +43,7 @@ func run() -> void:
 			break
 	if expect(source >= 0 and ids.has(0), "the Wizard has a shortcut and a free slot"):
 		var bar := game.hud.action_bar.quick
-		var id := ids[source]
+		var id: int = ids[source]
 		await drag_between(bar.buttons[source].get_global_rect().get_center(), bar.buttons.back().get_global_rect().get_center())
 		expect(ids.back() == id and ids[source] == 0, "the shortcut was moved to F7")
 	var before_save := ids.duplicate()
@@ -60,6 +60,23 @@ func run() -> void:
 	await screenshot("saved", 1.4)
 	var end := app.get_node_or_null("EndScreen") as EndScreen
 	expect(end != null and end.outcome == "saved", "end screen recognises a save, got %s" % (end.outcome if end else "none"))
+	if not expect(end._camp != null and end._camp.visible and not end._scroll.visible, "the save opens on a picture of camp"):
+		return
+	var saved_turn := game.state.status.turn()
+	var camp_labels := end._camp.find_children("*", "Label", true, false)
+	expect(camp_labels.any(func(label: Label) -> bool: return label.text.ends_with("Turn %d" % saved_turn)), "the summary has the real save turn")
+	expect(camp_labels.any(func(label: Label) -> bool: return label.text == game.state.level_name()), "the location is the one just saved")
+	await click_control(end._tabs.get_child(1))
+	expect(end._scroll.visible and not end._camp.visible and not end._content.text.is_empty(), "Full log is one click away")
+	await screenshot("saved-log")
+	get_window().size = Vector2i(1280, 720)
+	app.settings.ui_scale = 1.5
+	app.apply_ui_scale()
+	await get_tree().create_timer(0.35).timeout
+	await click_control(end._tabs.get_child(0))
+	await screenshot("saved-compact")
+	expect(end._camp.visible and not end._scroll.visible, "the summary can be reopened")
+	expect(get_viewport().get_visible_rect().encloses(end._buttons.get_global_rect()), "the save actions fit at maximum interface scale")
 	var saves := app.session.catalog().saves()
 	expect(saves.any(func(s: Dictionary) -> bool: return s.name == NAME), "the save appears in the save catalog")
 	await click_control(end._buttons.get_child(0))
@@ -75,7 +92,9 @@ func run() -> void:
 	await get_tree().create_timer(0.4).timeout
 	await screenshot("title-continue")
 	var title := app.title as TitleScreen
-	await click_control(title.menu.get_child(1))
+	await press_pad(JOY_BUTTON_DPAD_DOWN)
+	expect(title.menu.get_child(1).has_focus(), "Saved heroes follows Continue")
+	await press_pad(JOY_BUTTON_A)
 	await get_tree().create_timer(0.35).timeout
 	var picker := title.root.get_child(-1) as SavePicker
 	if not expect(picker != null, "Saved heroes opens the picker"):
@@ -93,8 +112,9 @@ func run() -> void:
 	await click_control(confirm.get_meta("safe_focus"))
 	await get_tree().create_timer(0.32).timeout
 	expect(title.root.get_child(-1) == picker and app.session.catalog().saves().size() == saves.size(), "Cancel preserves the picker and save")
-	await click_control(picker.footer.get_child(0))
+	await press_pad(JOY_BUTTON_B)
 	await get_tree().create_timer(0.32).timeout
+	expect(title.menu.get_child(1).has_focus(), "B restores focus to Saved heroes after cancelling deletion")
 	mark()
 	var save: Dictionary = saves.filter(func(s: Dictionary) -> bool: return s.name == NAME)[0]
 	expect(save.character.get("role") == "Wiz", "save catalog reads the hero's role from the save: %s" % save.character)

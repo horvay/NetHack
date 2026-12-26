@@ -26,11 +26,28 @@ static func sentence(text: String) -> String:
 ## A shop price shown in the item's text, or 0: "(unpaid, 5 zorkmids)",
 ## "(for sale, 5 zorkmids)" or a pay menu's "  5 Zm, a food ration".
 static func price(item: Dictionary) -> int:
-	var text := str(item.get("text", ""))
+	var text := str(item.get("text", item.get("displayName", "")))
 	var found := RegEx.create_from_string("(?:unpaid|for sale|contents),\\s*(\\d+)\\s+zorkmids?").search(text)
 	if found == null:
 		found = RegEx.create_from_string("^\\s*(\\d+)\\s+Zm,\\s").search(text)
 	return int(found.get_string(1)) if found else 0
+
+
+static func unpaid(item: Dictionary) -> bool:
+	var owner: Variant = item.get("ownership", {})
+	return owner is Dictionary and owner.get("state") == "unpaid"
+
+
+## NetHack's floor quote covers the stack, including any charged contents.
+## Only use the amount disclosed in its text.
+static func price_label(item: Dictionary) -> String:
+	var cost := price(item)
+	if cost <= 0:
+		return ""
+	var text := display_name(item)
+	var multiple := int(item.get("quantity", 1)) > 1 or text.get_slice(" ", 0).is_valid_int()
+	var label := "%d gold" % cost + (" total" if multiple else "")
+	return "Contents · " + label if "(contents," in text else label
 
 
 ## Item text without a pay menu's leading price ("5 Zm, ").
@@ -59,6 +76,14 @@ static func card_name(item: Dictionary) -> String:
 	return sentence(text)
 
 
+## Look up a public equipment slot in the current inventory snapshot.
+static func equipped(state: GameState, mask: int) -> Dictionary:
+	for item in state.inventory:
+		if int(item.get("wornMask", 0)) & mask:
+			return item
+	return {}
+
+
 static func state_note(item: Dictionary) -> String:
 	var text := display_name(item)
 	var paren := text.find(" (")
@@ -74,6 +99,25 @@ static func beatitude(item: Dictionary) -> String:
 		if text.contains(word + " ") or text.begins_with(word):
 			return word
 	return ""
+
+
+## A known curse does not reveal the purpose of an unidentified item.
+static func beatitude_hint(item: Dictionary) -> String:
+	match beatitude(item):
+		"blessed":
+			return "A blessing can strengthen an item’s effects."
+		"uncursed":
+			return "No blessing or curse."
+		"cursed":
+			match str(item.get("publicClass", "")):
+				"potion":
+					return "The curse can change what happens when you drink it."
+				"armor", "amulet", "ring":
+					return "You may need to lift the curse to take it off."
+				"weapon":
+					return "A cursed weapon can stick to your hand."
+			return "A curse can weaken or change an item’s effects."
+	return "You haven’t learned whether this item carries a curse."
 
 
 static func name_color(item: Dictionary) -> Color:
@@ -111,12 +155,16 @@ static func icon(item: Dictionary, state: GameState) -> Texture2D:
 		"semanticKnown": item.get("semanticKnown", true),
 		"semanticAppearance": item.get("semanticAppearance", ""),
 	}
+	if glyph_char == "(".unicode_at(0):
+		cell["displayName"] = display_name(item)
 	if item.has("cmapIndex"):
 		cell["cmapIndex"] = item.cmapIndex
 	var resolver := TileResolver.shared()
 	var id := resolver.asset_for_cell(cell, state.character if state else {})
 	if id == "unexplored-stone":
 		return null
+	if cell.semanticKind in ["object", "item", "statue"] and TerrainLayer.object_style(item) == "statue":
+		return resolver.statue_texture(id)
 	return resolver.texture(id)
 
 
@@ -136,11 +184,16 @@ const PLACES := [
 	[0x40000, "Right ring", "Worn on your right hand", 8],
 	[0x100, "Main hand", "Wielded in your hand", 9],
 	[0x8, "Shield", "Worn on your arm as a shield", 10],
-	[0x400, "Alternate", "Your alternate weapon (x swaps it in)", 11],
-	[0x200, "Quiver", "Ready in your quiver for firing or throwing", 12],
+	[0x400, "Alternate", "Alternate weapon", 11],
+	[0x200, "Quiver", "Ready in your quiver", 12],
 	[0x20, "Boots", "Worn on your feet", 13],
 	[0x100000, "Saddle", "On your steed", 14],
 ]
+
+
+static func in_off_hand(item: Dictionary) -> bool:
+	return int(item.get("wornMask", 0)) & 0x400 != 0 and ("usingTwoWeapons" in item.get("actionAffordances", []) \
+			or state_note(item).to_lower().contains("wielded in"))
 
 
 static func equip_place(item: Dictionary) -> Dictionary:
@@ -158,16 +211,13 @@ static func equip_place(item: Dictionary) -> Dictionary:
 					elif note.contains("tethered"):
 						where = "Wielded, tethered to your hand"
 				"Alternate":
-					if note.contains("wielded in"):
+					if in_off_hand(item):
 						# Two-weapon fighting: the alternate is in the other hand.
 						tag = "Off hand"
 						where = "Wielded in your other hand (two-weapon fighting)"
 				"Body":
 					if note.contains("embedded"):
 						where = "Embedded in your skin"
-				"Quiver":
-					if note.contains("at the ready"):
-						where = "At the ready in your quiver"
 			return {"tag": tag, "where": where, "order": int(place[3])}
 	# In use without a slot.
 	if RegEx.create_from_string("\\blit\\b").search(note) != null:

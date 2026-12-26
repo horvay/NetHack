@@ -96,6 +96,8 @@ func run() -> void:
 			expect(music.current == "dungeon-calm" and music.take_stem() != stem and music._players[music._active].playing,
 				"another take plays (%s)" % music.take_stem())
 			expect(label.text == music.take_stem(), "the label follows (%s)" % label.text)
+			var old_take := settings.find_child("LastRejected", true, false) as Label
+			expect(old_take != null and old_take.is_visible_in_tree() and old_take.text == stem, "the rejected take is separate from the one playing")
 			await screenshot("rejected")
 		await press(KEY_ESCAPE)
 		music.rejected_path = MusicDirector.REJECTED

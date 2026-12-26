@@ -1,0 +1,23 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "monster/kobold-after-travel",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 5,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -4, "dy": -2 },
+      "rows": ["--------", "|......|", "|...<..|", "|.....>|", "--------"]
+    },
+    "terrain": []
+  },
+  "ground": [],
+  "monsters": [
+    { "typeId": "KOBOLD", "at": { "dx": -3, "dy": 0 }, "attitude": "hostile", "asleep": true, "hp": 12, "maxHp": 12 }
+  ],
+  "inventory": [],
+  "expectedPublicFacts": { "mapAffordances": ["kobold three steps west", "hero unarmed"] }
+}

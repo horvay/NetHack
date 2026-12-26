@@ -38,10 +38,15 @@ func run() -> void:
 	var help := game.dialogs.active as HelpScreen
 	expect(help != null, "F1 opens the field guide")
 	await screenshot("help")
-	help._show(HelpScreen.PAGES.size())
-	help._find("Elbereth")
+	await click_control(help._tabs.get_child(HelpScreen.PAGES.size()))
+	await click_control(help._search)
+	await type_text("Elbereth")
+	await press(KEY_ENTER, 13)
+	expect(help._search.text == "Elbereth", "the active search term stays visible")
 	await screenshot("manual-search")
 	expect(help._manual.get_line(help._manual.get_caret_line()).to_lower().contains("elbereth"), "manual search jumps to Elbereth")
+	if help._search.has_focus():
+		await press(KEY_ESCAPE)
 	await press(KEY_ESCAPE)
 
 	game.input_router.open_ui("settings")
@@ -103,7 +108,21 @@ func run() -> void:
 	App.instance.settings.high_contrast = true
 	game.world.apply_settings()
 	settings.close()
+	var feed := game.hud.feed
+	var until_idle := MessageFeed.IDLE_FADE_AFTER - feed._idle
+	if until_idle > 0.0:
+		await get_tree().create_timer(until_idle).timeout
 	await screenshot("accessibility-map")
+	expect(feed._idle > MessageFeed.IDLE_FADE_AFTER and feed.modulate.a > 0.98, "high contrast keeps idle messages legible")
+	if expect(not feed._lines.is_empty(), "the welcome stays on the map"):
+		var first := feed._lines[0]
+		expect(first.get_theme_color("font_color").a > 0.98, "even the older line keeps its contrast")
+		var text := MessageFeed._text_rect(first)
+		expect(feed._over_text(text.get_center()) and not feed._over_text(text.end + Vector2(5, -3)), "only text catches the click")
+		await click_at(text.get_center())
+		if not expect(game.dialogs.active is HistoryPanel, "the idle welcome opens history on the first click"):
+			return
+		await press(KEY_ESCAPE)
 	App.instance.settings.ascii_overlay = false
 	App.instance.settings.high_contrast = false
 	game.world.apply_settings()

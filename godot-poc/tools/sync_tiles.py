@@ -11,7 +11,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 GODOT = Path(__file__).resolve().parent.parent
 ROOT = GODOT.parent
@@ -34,6 +34,21 @@ def fit_square(image: Image.Image, margin: float) -> Image.Image:
     canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     canvas.paste(image, ((side - image.width) // 2, side - image.height - int(side * margin / 4)))
     return canvas
+
+
+def hero_portrait(asset_id: str, painting: Path) -> Image.Image:
+    portrait = Image.open(painting).convert("RGBA")
+    if asset_id == "human-samurai-male-avatar":
+        # The green screen survived in gaps inside this purple costume
+        # (helmet, gauntlets, scabbards and knees). Key it before scaling
+        # and remove green spill from the antialiased edges. Other heroes
+        # wear green and must keep the original alpha.
+        red, green, blue, alpha = portrait.split()
+        limit = ImageChops.lighter(red, blue)
+        spill = ImageChops.subtract(green, limit).point(lambda d: min(255, d * 9))
+        portrait = Image.merge("RGBA", (red, ImageChops.darker(green, limit), blue, ImageChops.subtract(alpha, spill)))
+    square = fit_square(portrait, 0.04)
+    return square.resize((HERO_PORTRAIT_SIZE,) * 2, Image.Resampling.LANCZOS)
 
 
 def main() -> int:
@@ -60,8 +75,7 @@ def main() -> int:
         painting = src.parent.parent / "player-combo-portraits" / f"{asset_id}.png"
         if image.size == (MAP_SIZE, MAP_SIZE) and painting.is_file():
             shutil.copyfile(src, OUT / f"{asset_id}.png")
-            portrait = fit_square(Image.open(painting).convert("RGBA"), 0.04)
-            portrait.resize((HERO_PORTRAIT_SIZE,) * 2, Image.Resampling.LANCZOS).save(OUT / f"{asset_id}.portrait.png")
+            hero_portrait(asset_id, painting).save(OUT / f"{asset_id}.portrait.png")
             entry["portrait"] = True
         elif image.size == (MAP_SIZE, MAP_SIZE):
             shutil.copyfile(src, OUT / f"{asset_id}.png")
@@ -78,7 +92,15 @@ def main() -> int:
     # over the shared tileset so Electron's art stays unchanged.
     overrides = GODOT / "tools" / "art" / "overrides"
     for override in sorted(overrides.glob("*.png")):
-        if override.stem in assets:
+        if override.stem == "lamp-lit":
+            # A visual state shared by unknown lamps, oil lamps and magic lamps.
+            assets["lamp-lit"] = dict(assets["lamp"], name="Lit lamp")
+        # Only replace an existing portrait. Its map sprite and the
+        # shared Electron tiles keep their own filenames and artwork.
+        portrait_id = override.stem.removesuffix(".portrait")
+        if override.stem in assets or (
+            portrait_id != override.stem and assets.get(portrait_id, {}).get("portrait")
+        ):
             shutil.copyfile(override, OUT / override.name)
             print(f"override {override.stem}")
     (OUT / "tiles.json").write_text(json.dumps({"assets": assets, "tileMap": tile_map}, indent=1, sort_keys=True))

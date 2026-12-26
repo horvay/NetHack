@@ -5,7 +5,7 @@ extends ModalCard
 ## Long texts get a search box ( / or Ctrl+F): matches are highlighted and
 ## Enter / F3 jumps to the next one.
 
-func setup(window: Dictionary) -> void:
+func setup(window: Dictionary, item_name := "") -> void:
 	var lines: Array = window.get("lines", [])
 	var longest := 0
 	# Laid out in columns (spaces inside lines, as NetHack's help files):
@@ -18,10 +18,10 @@ func setup(window: Dictionary) -> void:
 			columned += 1
 	var mono := columned >= 3 and columned * 5 >= lines.size()
 	card_width = clampf(longest * (11.5 if mono else 10.5) + 80.0, 460.0, 1100.0 if mono else 980.0)
-	var title := ""
+	var title := "Lore  ·  " + item_name if item_name != "" else ""
 	var start := 0
 	# A leading non-empty line becomes the title when the text has a heading.
-	if lines.size() > 2 and str(lines[0].get("text", "")).strip_edges() != "" and str(lines[1].get("text", "")).strip_edges() == "":
+	if title == "" and lines.size() > 2 and str(lines[0].get("text", "")).strip_edges() != "" and str(lines[1].get("text", "")).strip_edges() == "":
 		title = str(lines[0].text).strip_edges()
 		start = 2
 	set_title(title if title != "" else "")
@@ -63,7 +63,7 @@ func setup(window: Dictionary) -> void:
 	_more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	footer.add_child(_more)
 	scroll.get_v_scroll_bar().value_changed.connect(func(_v: float) -> void: _update_more())
-	add_footer_button("Close  Esc", close, true)
+	add_footer_button("Back to inventory  Esc" if item_name != "" else "Close  Esc", close, true)
 
 
 var _scroll: ScrollContainer

@@ -1,5 +1,5 @@
 shader_type canvas_item;
-// Beyond the explored tiles, only drifting cold mist and strata of rock.
+// A distant vaulted abyss under the cutaway, with cold, drifting mist.
 // The cavern stays at the edges of the screen, independent of dungeon layout.
 
 uniform bool still = false;
@@ -42,12 +42,15 @@ void fragment() {
 	float strata = smoothstep(0.25, 0.83, rock) * (0.48 + 0.45 * rock);
 	float cloud = smoothstep(0.34, 0.85, veil) * (0.4 + 0.7 * rock);
 	vec3 color = mix(mix(deep, stone, strata), mist, cloud * 0.87);
-	// Leave the middle quiet. Keep even the brightest crystals dimmer
-	// than remembered tiles, and out of the high-contrast view.
-	float rim = smoothstep(0.20, 0.52, abs(UV.x - 0.5) + 0.04 * rock);
-	vec3 edge = texture(cavern, UV).rgb;
-	edge = min(edge, vec3(0.28, 0.40, 0.43)) * vec3(0.54, 0.58, 0.56);
-	color = mix(color, edge + color * 0.42, rim);
+	// Keep the landmarks outside the playable plane. A narrow veil over
+	// the centre lets tiny candle flames survive at the sides of the frame.
+	vec2 edge_distance = abs(UV - 0.5);
+	float rim = smoothstep(0.16, 0.49, max(edge_distance.x, edge_distance.y * 0.92));
+	vec3 ruins = texture(cavern, UV).rgb;
+	float ember = smoothstep(0.2, 0.58, ruins.r - ruins.b);
+	ruins = min(ruins, mix(vec3(0.38, 0.55, 0.60), vec3(0.9, 0.58, 0.29), ember));
+	ruins *= 0.94 + ember * (0.08 * sin(t * 5.2 + rock * 20.0) + 0.09);
+	color = color * (0.46 + 0.16 * veil) + ruins * mix(0.22, 0.94, rim);
 	// A few tiny dust motes, never the size or shape of an item.
 	vec2 dust = (p + vec2(0.001, 0.004) * t) * 10.5;
 	vec2 grid = floor(dust);
@@ -56,7 +59,7 @@ void fragment() {
 	float mote = 1.0 - smoothstep(0.003, 0.022, length(local));
 	color += vec3(0.84, 0.78, 0.5) * mote * step(0.64, r) * (0.22 + 0.17 * sin(t * 0.8 + r * 62.8));
 	float vignette = 1.0 - smoothstep(0.31, 0.82, length((UV - vec2(0.5)) * vec2(1.24, 1.45)));
-	color *= mix(0.59, 1.0, vignette);
+	color *= mix(0.71, 1.0, vignette);
 	if (high_contrast) { color = deep; }
 	color += (hash(FRAGCOORD.xy) - 0.5) * 0.012;
 	COLOR = vec4(color, 1.0);

@@ -31,9 +31,12 @@ func run() -> void:
 	expect(bolt != null, "force bolt has a card")
 	if bolt:
 		await click_control(bolt)
-	await wait_for_event(func(e: Dictionary) -> bool: return e.get("promptPurpose") == "prompt.direction" and e.get("lifecycle") == "opened", "direction prompt")
+	await get_tree().create_timer(0.3).timeout
+	expect(game.state.request.kind == "menu" and game.input_router.input_kind() == "direction", "a card holds NetHack at the free spell choice")
+	await hover_cell(game.state.map.hero + Vector2i.RIGHT)
 	await screenshot("cast-direction")
 	await press(KEY_RIGHT)
+	await wait_for_event(func(e: Dictionary) -> bool: return e.get("promptPurpose") == "prompt.direction" and e.get("lifecycle") == "opened", "NetHack asked where to cast")
 	await wait_for_command_prompt()
 	note("Pw %d -> %d" % [pw_before, game.state.status.energy()])
 	expect(game.state.status.energy() < pw_before, "casting spent power")

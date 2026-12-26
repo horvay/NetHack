@@ -1,0 +1,14 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "equipment/veiled-charms",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": { "safeAreaAroundHero": 3, "lit": true, "suppressAdjacentMonsters": true, "pet": "none" },
+  "ground": [],
+  "monsters": [],
+  "inventory": [
+    { "typeId": "AMULET_OF_ESP", "identityKnown": false, "beatitude": "uncursed" },
+    { "typeId": "AMULET_OF_STRANGULATION", "identityKnown": false, "beatitude": "cursed" }
+  ],
+  "expectedPublicFacts": { "inventoryRows": ["amulet"] }
+}

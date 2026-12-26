@@ -1,0 +1,28 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "equipment/hidden-wands",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 3,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -3, "dy": -2 },
+      "rows": ["-------", "|.....|", "|..<..|", "|....>|", "-------"]
+    },
+    "terrain": []
+  },
+  "ground": [
+    { "at": "east", "object": { "typeId": "LOW_BOOTS", "identityKnown": true, "beatitude": "uncursed" } }
+  ],
+  "monsters": [
+    { "typeId": "KITTEN", "at": "east", "attitude": "tame", "asleep": true }
+  ],
+  "inventory": [
+    { "typeId": "WAN_LIGHT", "charges": 3, "beatitude": "uncursed", "identityKnown": false },
+    { "typeId": "WAN_PROBING", "charges": 3, "beatitude": "uncursed", "identityKnown": false }
+  ],
+  "expectedPublicFacts": { "inventoryRows": ["wand"], "mapAffordances": ["pet kitten east"] }
+}

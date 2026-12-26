@@ -29,7 +29,15 @@ func run() -> void:
 	if not expect(food != null and spear != null, "both slots are in the grid"):
 		return
 	mark()
-	await drag_between(food.get_global_rect().get_center(), spear.get_global_rect().get_center(), "dragging")
+	var target := spear.get_global_rect().get_center()
+	await drag_to(food.get_global_rect().get_center(), target)
+	await screenshot("dragging")
+	var pack := game.dialogs.active as InventoryScreen
+	if expect(is_instance_valid(pack._swap_preview), "a drag preview follows the item"):
+		var ghost := pack._swap_preview.get_child(0) as TextureRect
+		expect(ghost != null and ghost.size.x <= 40 and ghost.size.y <= 40 and not ghost.get_global_rect().has_point(target), "only a small icon follows the pointer")
+		expect("food ration" in pack._facts.text.to_lower() and not pack._facts.get_global_rect().intersects(pack._pack.get_global_rect()), "the item name stays clear of every pack row")
+	await release_drag(target)
 	var deadline := Time.get_ticks_msec() + 8000
 	while Time.get_ticks_msec() < deadline and _letter_of("food ration") != "a":
 		await get_tree().process_frame

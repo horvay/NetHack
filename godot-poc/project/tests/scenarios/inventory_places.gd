@@ -65,8 +65,9 @@ func run() -> void:
 		if ItemText.display_name(slot.item).contains("chain mail"):
 			await click_control(slot)
 	await get_tree().create_timer(0.3).timeout
-	var where := inventory._detail.find_children("*", "Label", true, false).filter(func(l: Label) -> bool: return l.text.begins_with("Worn as body armor"))
-	expect(not where.is_empty(), "the chain mail's detail says Worn as body armor")
+	var where := inventory._item_header.find_children("*", "Label", true, false).filter(func(l: Label) -> bool: return l.text.begins_with("Worn as body armor"))
+	if expect(where.size() == 1 and where[0].is_visible_in_tree(), "the chain mail's detail says Worn as body armor"):
+		expect(where[0].get_global_rect().end.y <= inventory._detail_scroll.get_global_rect().position.y, "the armor location stays above the scrolling action list")
 	await screenshot("chain-mail-detail")
 
 	# The wielded lamp keeps its uses.

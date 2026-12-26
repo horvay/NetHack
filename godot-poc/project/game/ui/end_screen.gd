@@ -18,6 +18,7 @@ const TABS := [
 var app: App
 var outcome := "died"
 var _content: RichTextLabel
+var _camp: PanelContainer
 var _tabs: HFlowContainer
 var _scroll: ScrollContainer
 var _buttons: HFlowContainer
@@ -28,7 +29,7 @@ var _column := VBoxContainer.new()
 var _portrait := HeroPortrait.new()
 var _name_label := Label.new()
 var _headline_label := Label.new()
-var _epitaph_label := Label.new()
+var _epitaph_label: Label
 var _state: GameState
 ## NetHack's xlogfile record of this run (points, death, maxlvl...).
 var _record: Dictionary = {}
@@ -120,12 +121,14 @@ func setup(p_app: App, summary: Dictionary) -> void:
 	_headline_label.add_theme_constant_override("outline_size", 5)
 	_headline_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.72))
 	_column.add_child(_headline_label)
-	_epitaph_label.text = _epitaph(info)
-	_epitaph_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_epitaph_label.add_theme_font_override("font", UiTheme.italic_font())
-	_column.add_child(_epitaph_label)
-	if _state and _state.prompted:
-		_column.add_child(_stats_strip(info))
+	if outcome != "saved":
+		_epitaph_label = Label.new()
+		_epitaph_label.text = _epitaph(info)
+		_epitaph_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_epitaph_label.add_theme_font_override("font", UiTheme.italic_font())
+		_column.add_child(_epitaph_label)
+		if _state and _state.prompted:
+			_column.add_child(_stats_strip(info))
 
 	_tabs = HFlowContainer.new()
 	_tabs.add_theme_constant_override("h_separation", 6)
@@ -135,6 +138,9 @@ func setup(p_app: App, summary: Dictionary) -> void:
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	UiTheme.frame(panel, 16)
 	_column.add_child(panel)
+	if outcome == "saved":
+		_camp = _saved_summary()
+		panel.add_child(_camp)
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(_scroll)
@@ -205,7 +211,8 @@ func _layout(root: Control) -> void:
 	var font := UiTheme.heading_font()
 	var scale := (width - hero_width - gap - 8) / maxf(1, font.get_string_size(_headline_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 100).x)
 	_headline_label.add_theme_font_size_override("font_size", clampi(floori(100 * scale), 28, 42 if compact else 62))
-	_epitaph_label.add_theme_font_size_override("font_size", 20 if compact else 25)
+	if _epitaph_label:
+		_epitaph_label.add_theme_font_size_override("font_size", 20 if compact else 25)
 	for button in _tabs.get_children():
 		button.add_theme_font_size_override("font_size", 16 if compact else 18)
 		button.custom_minimum_size.y = 36 if compact else 44
@@ -265,17 +272,21 @@ func _headline(character: Dictionary) -> String:
 	return ""
 
 
+static func start_error_text(code: int, lines: Array[String]) -> String:
+	var reported := lines.filter(func(t: String) -> bool: return not t.strip_edges().is_empty())
+	var detail := " ".join(reported.slice(maxi(0, reported.size() - 3)))
+	if "Unable to open SYSCF_FILE" in detail:
+		return "NetHack couldn’t open its game data. Check that playground/sysconf is installed and readable, then restart."
+	var reason := " (code %d)" % code if code != 0 else ""
+	var said := ("\nNetHack said: " + detail) if not detail.is_empty() else ""
+	return "NetHack could not start this game%s. Check that no other copy is using the same hero, then try again.%s" % [reason, said]
+
+
 func _epitaph(info: Dictionary) -> String:
 	if outcome == "failed":
-		var said := ""
-		if _state and not _state.start_messages.is_empty():
-			var lines := _state.start_messages.filter(func(t: String) -> bool: return t.strip_edges() != "")
-			said = "\nNetHack said: " + " ".join(lines.slice(maxi(0, lines.size() - 3))) if not lines.is_empty() else ""
-		return "NetHack could not start this game%s. Check that no other copy is using the same hero, then try again.%s" % [(" (code %d)" % _state.start_failed_code) if _state and _state.start_failed_code != 0 else "", said]
+		return start_error_text(_state.start_failed_code, _state.start_messages) if _state else start_error_text(0, [])
 	if outcome == "crashed":
 		return "NetHack stopped unexpectedly. Its last checkpoint was kept, so the run can usually be recovered."
-	if outcome == "saved":
-		return "%s waits at the threshold. Continue from the title screen whenever you are ready." % (_state.character.get("name", "Your hero") if _state else "Your hero")
 	if outcome == "stopped":
 		return "This game was abandoned without saving."
 	var killer := str(info.get("killer", "")).strip_edges()
@@ -326,21 +337,67 @@ func _stats_strip(info: Dictionary) -> Control:
 	return strip
 
 
+func _saved_summary() -> PanelContainer:
+	var cover := PanelContainer.new()
+	cover.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	var light: ShaderMaterial
+	if Motion.enabled():
+		light = ShaderMaterial.new()
+		light.shader = preload("res://game/ui/campfire.gdshader")
+	var body := UiTheme.illustration(cover, preload("res://assets/scenery/camp.png"), 32, light)
+	body.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	body.custom_minimum_size.x = 256
+	var status := _state.status
+	var saved := UiTheme.caption("Game saved   ·   Turn %d" % status.turn(), UiTheme.TEAL, 19)
+	saved.add_theme_font_override("font", UiTheme.bold_font())
+	body.add_child(saved)
+	var place := UiTheme.section(_state.level_name())
+	place.add_theme_font_size_override("font_size", 34)
+	place.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(place)
+	var branch := _state.map.dungeon.trim_prefix("The ")
+	if branch != "" and not place.text.contains(branch):
+		var region := UiTheme.caption(branch, UiTheme.INK, 23)
+		region.add_theme_font_override("font", UiTheme.italic_font())
+		region.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.add_child(region)
+	body.add_child(HSeparator.new())
+	var health := StatBar.new()
+	health.set_values(status.hp(), status.hp_max())
+	body.add_child(health)
+	if status.energy_max() > 0:
+		var power := StatBar.new(UiTheme.ENERGY, "Pw")
+		power.set_values(status.energy(), status.energy_max())
+		body.add_child(power)
+	var stats := "Level %s    Armor %s    Gold %s" % [status.text(StatusModel.Field.XP), status.text(StatusModel.Field.AC), status.text(StatusModel.Field.GOLD)]
+	var details := UiTheme.caption(stats, UiTheme.INK, 18)
+	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(details)
+	return cover
+
+
+func _add_tab(key: String, text: String) -> void:
+	var button := Button.new()
+	button.text = text
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.set_meta("tab", key)
+	button.pressed.connect(_show.bind(key))
+	_tabs.add_child(button)
+
+
 func _build_tabs() -> void:
 	var chronicle: Dictionary = _state.chronicle if _state else {}
 	var first := ""
+	if _camp:
+		first = "summary"
+		_add_tab(first, "Summary")
 	for tab in TABS:
 		var lines: Array = _lines_for(tab[0], chronicle)
 		if lines.is_empty():
 			continue
 		if first == "":
 			first = tab[0]
-		var button := Button.new()
-		button.text = tab[1]
-		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		button.set_meta("tab", tab[0])
-		button.pressed.connect(_show.bind(tab[0]))
-		_tabs.add_child(button)
+		_add_tab(tab[0], tab[1])
 	if first != "":
 		_show(first)
 	else:
@@ -376,6 +433,9 @@ func _lines_for(key: String, chronicle: Dictionary) -> Array:
 
 
 func _show(key: String) -> void:
+	if _camp:
+		_camp.visible = key == "summary"
+		_scroll.visible = not _camp.visible
 	var chronicle: Dictionary = _state.chronicle if _state else {}
 	var lines: Array = _lines_for(key, chronicle)
 	var out := PackedStringArray()

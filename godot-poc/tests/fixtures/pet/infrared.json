@@ -1,0 +1,23 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "pet/infrared",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": {"placement": "current"},
+  "level": {
+    "safeAreaAroundHero": 9,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": {"dx": -6, "dy": -1},
+      "rows": ["----           ", "|../:::::::::::", "----           "]
+    },
+    "terrain": []
+  },
+  "ground": [],
+  "monsters": [
+    {"typeId": "LITTLE_DOG", "at": {"dx": -1, "dy": 0}, "attitude": "tame", "asleep": true}
+  ],
+  "inventory": [],
+  "expectedPublicFacts": {"mapAffordances": ["little dog", "corridor"]}
+}

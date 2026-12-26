@@ -6,12 +6,14 @@ extends VBoxContainer
 
 signal history_requested
 
-const VISIBLE := 7
+const VISIBLE := 4
 const IDLE_FADE_AFTER := 9.0
 
 var state: GameState
 var _idle := 0.0
+var _high_contrast := false
 var _lines: Array[Label] = []
+var _unidentified_potions := {}
 
 
 func setup(game_state: GameState) -> void:
@@ -29,6 +31,18 @@ func setup(game_state: GameState) -> void:
 	add_theme_constant_override("separation", 2)
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	state.message_added.connect(_on_message)
+	state.rested.connect(flash_notice)
+	state.wayfinding.pet_out_of_sight.connect(func(text: String, actor: String) -> void:
+		flash_notice(text)
+		_notice.set_meta("pet", actor))
+	state.map_changed.connect(func() -> void:
+		if is_instance_valid(_notice) and _notice.has_meta("pet") and state.map.actors().has(_notice.get_meta("pet")):
+			_clear_notice())
+	state.request_changed.connect(func(_request: Dictionary) -> void: clear_prompt_hint())
+	state.inventory_changed.connect(_bottle_changed)
+	state.inventory_changed.connect(func() -> void:
+		if is_instance_valid(_notice) and _notice.has_meta("empty_quiver") and not ItemText.equipped(state, 0x200).is_empty():
+			_clear_notice())
 	ready.connect(func() -> void: get_viewport().size_changed.connect(_render.bind(false)))
 	tooltip_text = "Wheel: earlier messages  ·  Click: the full history  (F2)"
 
@@ -84,7 +98,12 @@ const BACK_LIMIT := 100
 
 
 func _capacity() -> int:
-	return 3 if is_inside_tree() and get_viewport_rect().size.y < 800 else VISIBLE
+	if not is_inside_tree():
+		return VISIBLE
+	# At maximum UI scale only one line of space remains above the
+	# dock. Older messages remain one wheel notch or a click away.
+	var height := get_viewport_rect().size.y
+	return 1 if height < 660 else (2 if height < 800 else VISIBLE)
 
 
 func scroll_back(step: int) -> void:
@@ -94,25 +113,78 @@ func scroll_back(step: int) -> void:
 	_render(false)
 
 
-func _on_message(_entry: Dictionary) -> void:
+func _on_message(entry: Dictionary) -> void:
+	if entry.has("search_turns") and state.wayfinding.stalled:
+		_note_marked_walls(entry)
 	back = 0
+	if not dimmed:
+		modulate.a = 1.0
 	_render(true)
 	_idle = 0.0
+
+
+## When the next destination is already marked too, a second pass
+## can look futile. Use the result line once. No extra popup or turn.
+func _note_marked_walls(entry: Dictionary) -> void:
+	var settings := App.instance.settings
+	if not settings.exploration_tips or "marks" in settings.seen_tips:
+		return
+	var ways := state.wayfinding
+	# Save the reminder for visible walls. A dead end may have only
+	# darkness beside it, and a pet may be blocking a fresh route.
+	if ways.at_passage_end() or not ways.revisiting(state.map.hero):
+		return
+	var next := ways.next_wall()
+	if next != Wayfinding.NONE and not ways.revisiting(next):
+		return
+	var duration := "1 turn" if entry.search_turns == 1 else "%d turns" % entry.search_turns
+	entry.caption = "%s · Marked walls can still hide doors." % duration
+	settings.remember_tip("marks")
 
 
 ## Consecutive repeats of a message as one line: [[entry, count], ...].
 static func _groups(entries: Array[Dictionary]) -> Array:
 	var groups := []
 	for entry in entries:
-		if not groups.is_empty() and str(groups[-1][0].text) == str(entry.text):
+		if not groups.is_empty() and str(groups[-1][0].text) == str(entry.text) \
+				and groups[-1][0].get("search_at") == entry.get("search_at") \
+				and groups[-1][0].get("caption") == entry.get("caption"):
 			groups[-1][1] += 1
 		else:
 			groups.append([entry, 1])
 	return groups
 
 
+func relabel() -> void:
+	if back == 0:
+		_render(false)
+
+
 func _render(animate: bool) -> void:
 	var groups := _groups(state.messages.recent(BACK_LIMIT if back > 0 else VISIBLE * 4))
+	# Show only the latest miss in a series. Each position still has
+	# its own count and remains in scrollback and the full log.
+	if back == 0:
+		# The banner shows the actual cursor controls. Keep NetHack's
+		# keyboard instruction in scrollback, away from later prompts.
+		groups = groups.filter(func(group: Array) -> bool:
+			var line := str(group[0].text)
+			return line != "Where do you want to travel to?" and not line.begins_with("(For instructions type "))
+		var found := false
+		for i in range(groups.size() - 1, -1, -1):
+			var entry: Dictionary = groups[i][0]
+			if entry.text in ["You find a hidden door.", "You find a hidden passage."]:
+				found = true
+				# An extra click after discovery really spends a turn.
+				# Keep the cost without implying the discovery failed.
+				if i + 1 < groups.size() and groups[i + 1][0].has("search_turns"):
+					var extra: Array = groups[i + 1]
+					var turns := int(extra[0].search_turns) * int(extra[1])
+					var again: Dictionary = extra[0].duplicate()
+					again.caption = "Searched again · %d %s" % [turns, "turn" if turns == 1 else "turns"]
+					groups[i + 1] = [again, 1]
+			elif entry.has("search_turns") and (found or (i + 1 < groups.size() and groups[i + 1][0].has("search_turns"))):
+				groups.remove_at(i)
 	var last := groups.size() - back
 	var shown := groups.slice(maxi(0, last - _capacity()), last)
 	# A repeat of the newest line only bumps its count (no new slide-in).
@@ -137,8 +209,8 @@ func _render(animate: bool) -> void:
 				label.modulate.a = 0.6
 				label.create_tween().tween_property(label, "modulate:a", 1.0, 0.15)
 			else:
-				label.modulate.a = 0.0
-				label.create_tween().tween_property(label, "modulate:a", 1.0, 0.18)
+				label.modulate.a = 0.65
+				label.create_tween().tween_property(label, "modulate:a", 1.0, 0.12)
 	if back > 0:
 		_back_hint = Label.new()
 		_back_hint.text = "▼  %d newer  —  scroll down to return" % back
@@ -160,11 +232,15 @@ var _back_hint: Label
 func _make_label(entry: Dictionary, count: int) -> Label:
 	var label := Label.new()
 	label.set_meta("base", entry.text)
+	label.set_meta("search", entry.has("search_turns"))
 	label.set_meta("count", count)
-	label.text = entry.text if count == 1 else "%s  ×%d" % [entry.text, count]
+	var caption := str(entry.get("caption", entry.text))
+	label.text = caption if count == 1 else "%s  ×%d" % [caption, count]
+	if count > 1 and entry.has("search_turns"):
+		label.text = "Searched for %d turns. No luck yet." % (count * int(entry.search_turns))
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.custom_minimum_size = Vector2(100, 0)
-	label.add_theme_font_size_override("font_size", 19)
+	label.add_theme_font_size_override("font_size", 17 if get_viewport_rect().size.y < 800 else 19)
 	label.add_theme_constant_override("outline_size", 6)
 	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	label.add_theme_color_override("font_color", UiTheme.BAD.lightened(0.15) if entry.urgent else MessageLog.category_color(str(entry.get("category", "info"))))
@@ -178,7 +254,16 @@ func _restyle() -> void:
 		# Scrolled back, every line reads at full strength.
 		var age := 0 if back > 0 else count - 1 - i
 		var target := 1.0 if age == 0 else clampf(0.92 - age * 0.12, 0.35, 1.0)
-		_lines[i].self_modulate = Color(1, 1, 1, target)
+		# A further click on Search should leave the actual discovery,
+		# warning or hit above it more prominent than routine feedback.
+		if back == 0 and count > 1 and _lines[-1].get_meta("search", false) and not _lines[-2].get_meta("search", false):
+			if age == 0:
+				target = 0.84
+			elif age == 1:
+				target = 1.0
+		# Fade the lettering but keep its outline over bright floor tiles.
+		var color := _lines[i].get_theme_color("font_color")
+		_lines[i].add_theme_color_override("font_color", Color(color, 1.0 if _high_contrast else target))
 
 
 ## Set while a large panel covers the screen: the feed steps back.
@@ -192,6 +277,10 @@ var covered := Callable()
 
 
 func _process(delta: float) -> void:
+	# Settings preview can change while the same messages are on screen.
+	if _high_contrast != App.instance.settings.high_contrast:
+		_high_contrast = App.instance.settings.high_contrast
+		_restyle()
 	_idle += delta
 	var under_dialog: bool = dimmed or (covered.is_valid() and covered.call())
 	if modulate.a < 0.6 and not under_dialog and _over_text(get_global_mouse_position(), true):
@@ -204,19 +293,58 @@ func _process(delta: float) -> void:
 	# While NetHack waits on a question the feed may hold its context: no
 	# idle fade then.
 	var asking := state != null and not (str(state.request.get("kind", "")) in ["command", "busy", ""])
-	var target := 0.15 if dimmed else (0.45 if _idle > IDLE_FADE_AFTER and not asking and back == 0 else 1.0)
-	modulate.a = lerpf(modulate.a, target, minf(1.0, delta * 2.0))
+	var fade := not _high_contrast and _idle > IDLE_FADE_AFTER and not asking and back == 0
+	var target := 0.15 if dimmed else (0.45 if fade else 1.0)
+	modulate.a = lerpf(modulate.a, target, minf(1.0, delta * (14.0 if target > modulate.a else 2.0)))
+
+
+## When the bottle art changes on identification, connect the two names.
+## Require the same public stack in consecutive inventory snapshots.
+func _bottle_changed() -> void:
+	var bottles := {}
+	for item in state.inventory:
+		var id := int(item.get("objectId", 0))
+		if id <= 0 or item.get("publicClass") != "potion":
+			continue
+		var appearance := str(item.get("semanticAppearance", ""))
+		if item.get("semanticKnown") == false and appearance.ends_with(" potions"):
+			bottles[id] = appearance.left(-1)
+		elif _unidentified_potions.has(id) and item.get("semanticKnown") == true and item.get("semanticName", "") != "":
+			flash_notice("%s → %s" % [ItemText.sentence(_unidentified_potions[id]), ItemText.sentence(item.semanticName)])
+	_unidentified_potions = bottles
 
 
 var _notice: Label
 
 
-## A transient UI hint (not a game message, never logged). The most
-## recent one replaces its predecessor so it cannot bury the game log.
-func flash_notice(text: String) -> void:
+func _clear_notice() -> void:
 	if is_instance_valid(_notice):
 		remove_child(_notice)
 		_notice.queue_free()
+		_notice = null
+
+
+## An invalid answer can be corrected immediately. Retire the directions
+## with the question even if the usual display time hasn't elapsed.
+func prompt_hint(text: String) -> void:
+	flash_notice(text)
+	_notice.set_meta("prompt_hint", true)
+
+
+func empty_quiver() -> void:
+	flash_notice("Quiver empty")
+	_notice.set_meta("empty_quiver", true)
+
+
+func clear_prompt_hint() -> void:
+	if is_instance_valid(_notice) and _notice.has_meta("prompt_hint"):
+		_clear_notice()
+
+
+## A transient UI hint (not a game message, never logged). The most
+## recent one replaces its predecessor so it cannot bury the game log.
+func flash_notice(text: String) -> void:
+	_clear_notice()
 	var label := Label.new()
 	_notice = label
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

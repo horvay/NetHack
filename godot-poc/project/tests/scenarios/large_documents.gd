@@ -37,6 +37,8 @@ func run() -> void:
 			for button in dialog.footer.get_children():
 				if button is Button and button.visible:
 					expect(view.encloses(button.get_global_rect()), "%s footer button %s fits" % [label, button.text])
+			if dialog is CodexScreen:
+				_check_books(dialog)
 			await screenshot(label, 0.15)
 			if label == "guides":
 				var last: Button = dialog.choices[-1].button
@@ -52,3 +54,13 @@ func run() -> void:
 		if not expect(game.state.is_waiting_for_command() and not game.dialogs.owns_input(), "Esc returns from %s" % label):
 			break
 	expect(game.state.status.turn() == 1, "Looking through documents is free")
+
+
+func _check_books(codex: CodexScreen) -> void:
+	for book in ["force bolt", "confuse monster", "magic missile", "sleep"]:
+		var card := codex.find_child("Disc_spellbook_of_" + book.replace(" ", "_"), true, false)
+		if not expect(card != null, "there is a discovery for " + book):
+			continue
+		var art := card.find_child("ItemArt", true, false) as TextureRect
+		var file: String = book.replace(" ", "-") + ("" if book == "force bolt" else "-spellbook") + ".png"
+		expect(art.texture.resource_path.ends_with("/" + file), "%s has its own spellbook art, got %s" % [book, art.texture.resource_path])

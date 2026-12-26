@@ -3,6 +3,8 @@ extends CanvasLayer
 ## Always-on game interface: the hero card (portrait, HP/Pw, key stats,
 ## conditions), the message feed, the hover inspector and the action bar.
 
+signal armor_feedback_changed
+
 var screen: GameScreen
 var state: GameState
 var root: Control
@@ -12,6 +14,9 @@ var portrait_asset := ""
 var portrait_invisible := false
 var name_label: Label
 var title_label: Label
+var hand_label: Label
+var hand_icon: TextureRect
+var other_icon: TextureRect
 var hp_bar: StatBar
 var pw_bar: StatBar
 var stats_row: HFlowContainer
@@ -20,6 +25,7 @@ var feed: MessageFeed
 var inspector: CellInspector
 var action_bar: ActionBar
 var level_banner: Label
+var exploration_tip: ExplorationTip
 var minimap: MiniMap
 var pile_peek: PilePeek
 var fade: ColorRect
@@ -30,6 +36,14 @@ var hero_card: PanelContainer
 var details: VBoxContainer
 var _detail_labels: Dictionary = {}
 var _compact := false
+var _waiting := false
+var _wait_flash: Tween
+var armor_summary := ""
+var armor_color := UiTheme.INK_DIM
+var _last_armor := ""
+var _current_armor := ""
+var _armor_notice := UiTheme.caption("", UiTheme.GOOD, 16)
+var _armor_time := 0.0
 
 
 func setup(game_screen: GameScreen) -> void:
@@ -45,6 +59,10 @@ func setup(game_screen: GameScreen) -> void:
 	quick_aim.setup(screen)
 	root.add_child(quick_aim)
 	_build_hero_card()
+	_armor_notice.hide()
+	_armor_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_armor_notice.add_theme_stylebox_override("normal", UiTheme.panel_style(UiTheme.PANEL, UiTheme.LINE, 7, 1, 6))
+	root.add_child(_armor_notice)
 	var feed_backing := TextureRect.new()
 	var gradient := GradientTexture2D.new()
 	gradient.gradient = Gradient.new()
@@ -70,7 +88,11 @@ func setup(game_screen: GameScreen) -> void:
 	state.map_changed.connect(inspector.refresh.call_deferred)
 	action_bar = ActionBar.new()
 	action_bar.setup(screen)
+	state.request_changed.connect(_on_wait_reply)
 	root.add_child(action_bar)
+	action_bar._rail.minimum_size_changed.connect(_fit_feed)
+	root.resized.connect(_fit_feed)
+	_fit_feed.call_deferred()
 	pile_peek = PilePeek.new()
 	pile_peek.setup(screen)
 	root.add_child(pile_peek)
@@ -83,6 +105,10 @@ func setup(game_screen: GameScreen) -> void:
 	minimap.setup(screen)
 	root.add_child(minimap)
 	minimap.size_changed.connect(pile_peek.fit, CONNECT_DEFERRED)
+	minimap.size_changed.connect(_frame_map, CONNECT_DEFERRED)
+	hero_card.resized.connect(_frame_map, CONNECT_DEFERRED)
+	root.resized.connect(_frame_map, CONNECT_DEFERRED)
+	_frame_map.call_deferred()
 	for region in [hero_card, action_bar._dock, action_bar.here, action_bar.guide, minimap, feed, pile_peek]:
 		region.mouse_entered.connect(screen.input_router.clear_hover)
 	fade = ColorRect.new()
@@ -92,13 +118,25 @@ func setup(game_screen: GameScreen) -> void:
 	root.add_child(fade)
 	root.move_child(fade, 0)
 	_build_level_banner()
+	exploration_tip = ExplorationTip.new()
+	exploration_tip.setup(screen)
+	root.add_child(exploration_tip)
 	state.status_changed.connect(_refresh_status)
+	state.inventory_changed.connect(_refresh_hand)
+	_refresh_hand()
 	state.map_changed.connect(_refresh_portrait)
 	state.skill_ready_changed.connect(func(_ready: bool) -> void: _refresh_conditions())
 	state.hero_moved.connect(func(_f: Vector2i, _t: Vector2i) -> void: _refresh_status())
 	state.command_refused.connect(func(reason: String) -> void: feed.flash_notice(ItemText.sentence(reason)))
 	state.level_changed.connect(_on_level_changed)
 	state.level_changed.connect(func(_d: int) -> void: _refresh_status())
+
+
+## Context choices grow leftward, especially when both search actions
+## have controller shortcuts. Wrap the feed before the first button.
+func _fit_feed() -> void:
+	var limit := root.size.x - action_bar._rail.get_combined_minimum_size().x - 36.0
+	feed.offset_right = minf(-18.0, limit - root.size.x * feed.anchor_right)
 
 
 func _build_hero_card() -> void:
@@ -153,11 +191,22 @@ func _build_hero_card() -> void:
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	heading.add_child(name_label)
 	heading.add_child(UiTheme.caption("Gear  ›", UiTheme.TEAL, 16))
-	title_label = Label.new()
-	title_label.theme_type_variation = "CaptionLabel"
-	title_label.clip_text = true
-	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	column.add_child(title_label)
+	var hand := HBoxContainer.new()
+	hand.add_theme_constant_override("separation", 6)
+	column.add_child(hand)
+	hand_icon = TextureRect.new()
+	hand_icon.custom_minimum_size = Vector2(22, 22)
+	hand_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hand_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hand.add_child(hand_icon)
+	other_icon = hand_icon.duplicate() as TextureRect
+	other_icon.hide()
+	hand.add_child(other_icon)
+	hand_label = UiTheme.caption("", UiTheme.INK, 16)
+	hand_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hand_label.clip_text = true
+	hand_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	hand.add_child(hand_label)
 	hp_bar = StatBar.new(UiTheme.HP, "HP")
 	column.add_child(hp_bar)
 	pw_bar = StatBar.new(UiTheme.ENERGY, "Pw")
@@ -167,7 +216,6 @@ func _build_hero_card() -> void:
 	column.add_child(stats_row)
 	for key in ["Lv", "AC", "$", "T"]:
 		var chip := Label.new()
-		chip.add_theme_font_size_override("font_size", 16)
 		chip.add_theme_color_override("font_color", UiTheme.INK_DIM)
 		chip.tooltip_text = {"Lv": "Experience level", "AC": "Armor class (lower is better)", "$": "Gold", "T": "Turns"}[key]
 		chip.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -183,6 +231,14 @@ func _build_hero_card() -> void:
 	_fit_card()
 
 
+func _frame_map() -> void:
+	# Reading the expanded stats must leave the board where it was.
+	if _card_hovered:
+		return
+	screen.world.left_panel = hero_card.get_global_rect()
+	screen.world.right_panel = minimap.get_global_rect()
+
+
 func _fit_card() -> void:
 	_compact = root.size.y < 800 or root.size.x < 1370
 	hero_card.position = Vector2(12, 10) if _compact else Vector2(18, 16)
@@ -191,10 +247,13 @@ func _fit_card() -> void:
 	name_label.add_theme_font_size_override("font_size", 20 if _compact else 23)
 	var column := hp_bar.get_parent() as VBoxContainer
 	column.add_theme_constant_override("separation", 2 if _compact else 4)
-	stats_row.add_theme_constant_override("h_separation", 8 if _compact else 12)
+	stats_row.add_theme_constant_override("h_separation", 7 if _compact else 12)
+	for chip: Label in _stat_labels.values():
+		chip.add_theme_font_size_override("font_size", 15 if _compact else 16)
 	hp_bar.custom_minimum_size = Vector2(202, 22) if _compact else Vector2(242, 24)
 	pw_bar.custom_minimum_size = hp_bar.custom_minimum_size
 	conditions_row.custom_minimum_size.x = 280 if _compact else 320
+	_refresh_hand()
 	_refresh_details_visibility()
 	hero_card.reset_size()
 
@@ -225,6 +284,10 @@ func _build_details(column: VBoxContainer) -> void:
 	details.add_theme_constant_override("separation", 4)
 	details.visible = false
 	column.add_child(details)
+	title_label = UiTheme.caption("", UiTheme.GOLD, 17)
+	title_label.clip_text = true
+	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	details.add_child(title_label)
 	# Covers the card's children too (Godot 4.2+ hover semantics), as long
 	# as none of them stops the mouse first.
 	for child in hero_card.find_children("*", "Control", true, false):
@@ -264,9 +327,36 @@ func _build_details(column: VBoxContainer) -> void:
 var _card_hovered := false
 
 
-func _process(_delta: float) -> void:
+# A single swap may remove several layers and put them back. Compare the
+# completed outfits once NetHack is ready for the player's next command.
+func _update_armor(delta: float) -> void:
+	if _current_armor != _last_armor and screen.input_router.can_use_map_actions():
+		var better := int(_current_armor) < int(_last_armor)
+		armor_color = UiTheme.GOOD if better else UiTheme.WARN
+		armor_summary = "Armor %s → %s\n%s" % [_last_armor, _current_armor, "Improved" if better else "Weaker"]
+		_last_armor = _current_armor
+		_armor_notice.text = armor_summary.replace("\n", "  ·  ")
+		_armor_notice.add_theme_color_override("font_color", armor_color)
+		_armor_notice.reset_size()
+		_armor_time = 2.8
+		armor_feedback_changed.emit()
+	if armor_summary == "":
+		return
+	_armor_notice.visible = not screen.dialogs.owns_input()
+	if _armor_notice.visible:
+		_armor_notice.position = hero_card.position + Vector2(0, hero_card.size.y + 5)
+	if _armor_notice.visible or screen.dialogs.active is InventoryScreen:
+		_armor_time -= delta
+	if _armor_time <= 0.0 or _current_armor != _last_armor:
+		_armor_notice.hide()
+		armor_summary = ""
+		armor_feedback_changed.emit()
+
+
+func _process(delta: float) -> void:
+	_update_armor(delta)
 	# The level banner never peeks out from behind a dialog.
-	level_banner.visible = root.size.x > 1180 and not root.get_viewport().gui_is_dragging() \
+	level_banner.visible = not exploration_tip.visible and root.size.x > 1180 and not root.get_viewport().gui_is_dragging() \
 		and not screen.dialogs.owns_input() and not screen.dialogs.banner.visible and not screen.danger.panel.visible
 
 
@@ -277,7 +367,6 @@ func _on_card_hover(hovered: bool) -> void:
 
 func _refresh_details_visibility() -> void:
 	var show := _card_hovered or (App.instance != null and App.instance.settings.detailed_status)
-	title_label.visible = show or not _compact
 	if details.visible != show:
 		details.visible = show
 		hero_card.reset_size()
@@ -338,16 +427,40 @@ func _refresh_portrait() -> void:
 		return
 	portrait_asset = asset
 	var picture := resolver.portrait(asset)
-	# Show the face and shoulders here. The pack shows the whole figure.
+	# The live weapon has its own icon. Keep the one in the role
+	# painting outside the crop where possible.
 	if picture and asset.ends_with("-avatar") and resolver.assets.get(asset, {}).get("portrait", false):
-		var bust := AtlasTexture.new()
-		bust.atlas = picture
-		bust.region = Rect2(picture.get_size() * Vector2(0.22, 0), picture.get_size() * Vector2(0.56, 0.62))
-		portrait.texture = bust
+		portrait.texture = HeroPortrait.bust(asset, picture)
 		portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	else:
 		portrait.texture = picture
 		portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+
+func _refresh_hand() -> void:
+	var item := ItemText.equipped(state, 0x100)
+	hand_icon.texture = ItemText.icon(item, state) if not item.is_empty() else null
+	hand_icon.visible = hand_icon.texture != null
+	var alternate := ItemText.equipped(state, 0x400)
+	other_icon.visible = ItemText.in_off_hand(alternate)
+	if other_icon.visible:
+		other_icon.texture = ItemText.icon(alternate, state)
+		hand_label.text = "Two weapons"
+		hand_label.tooltip_text = ItemText.display_name(item) + "\n" + ItemText.display_name(alternate)
+		return
+	var caption := ItemText.card_name(item)
+	if not item.is_empty():
+		var full := "In hand  ·  " + caption
+		var font := hand_label.get_theme_font("font")
+		var width := font.get_string_size(full, HORIZONTAL_ALIGNMENT_LEFT, -1, hand_label.get_theme_font_size("font_size")).x
+		hand_label.text = full if width <= hp_bar.custom_minimum_size.x - 28 else caption
+		hand_label.tooltip_text = "In hand  ·  " + ItemText.display_name(item)
+	else:
+		var shield := ItemText.equipped(state, 0x8)
+		hand_icon.texture = ItemText.icon(shield, state) if not shield.is_empty() else null
+		hand_icon.visible = hand_icon.texture != null
+		hand_label.text = "Unarmed" if shield.is_empty() else "Shield only"
+		hand_label.tooltip_text = "" if shield.is_empty() else ItemText.display_name(shield)
 
 
 func _refresh_status() -> void:
@@ -365,7 +478,12 @@ func _refresh_status() -> void:
 	var hit_dice := status.number(StatusModel.Field.HD) if status.polymorphed else 0
 	_stat_labels["Lv"].text = ("HD %d" % hit_dice) if hit_dice > 0 else "Lv " + status.text(StatusModel.Field.XP)
 	_stat_labels["Lv"].tooltip_text = "Hit dice (polymorphed)" if hit_dice > 0 else "Experience level"
-	_stat_labels["AC"].text = "Armor " + status.text(StatusModel.Field.AC)
+	var armor := status.text(StatusModel.Field.AC).strip_edges()
+	_stat_labels["AC"].text = "Armor " + armor
+	if armor.is_valid_int():
+		_current_armor = armor
+		if not state.prompted or _last_armor == "":
+			_last_armor = armor
 	_stat_labels["$"].text = "Gold " + status.text(StatusModel.Field.GOLD)
 	_stat_labels["T"].text = ("Turn " + status.text(StatusModel.Field.TIME)) if status.text(StatusModel.Field.TIME) != "" else ""
 	for spec in ATTRIBUTES:
@@ -392,6 +510,29 @@ func _refresh_status() -> void:
 			_pulse(label)
 		label.set_meta("last", label.text)
 	_refresh_conditions()
+
+
+## A quiet turn may leave the entire room unchanged. Acknowledge only a
+## real Wait, once NetHack has returned control to the player.
+func note_wait() -> void:
+	_waiting = true
+
+
+func _on_wait_reply(request: Dictionary) -> void:
+	if not _waiting or request.kind == "busy":
+		return
+	_waiting = false
+	if request.kind != "command":
+		return
+	if _wait_flash and _wait_flash.is_valid():
+		_wait_flash.kill()
+	var turn: Label = _stat_labels.T
+	var wait: Button = action_bar._buttons.wait
+	turn.self_modulate = Color(1.6, 1.34, 0.68)
+	wait.self_modulate = Color(1.55, 1.35, 0.8)
+	_wait_flash = create_tween().set_parallel()
+	_wait_flash.tween_property(turn, "self_modulate", Color.WHITE, 0.52).set_delay(0.18)
+	_wait_flash.tween_property(wait, "self_modulate", Color.WHITE, 0.28).set_delay(0.12)
 
 
 ## A stat that just changed flashes gold for a moment.

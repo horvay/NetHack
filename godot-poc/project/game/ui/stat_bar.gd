@@ -52,8 +52,9 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	var rect := Rect2(Vector2.ZERO, size)
-	var radius := 5
-	_draw_round(rect, Color(0, 0, 0, 0.6), radius)
+	var radius := 4
+	_draw_round(rect, Color("3c4a50"), radius)
+	_draw_round(rect.grow(-1), Color("070f15"), radius - 1)
 	var inner := rect.grow(-2)
 	if _ghost > _shown:
 		_draw_round(Rect2(inner.position, Vector2(inner.size.x * _ghost, inner.size.y)), Color(1, 0.92, 0.7, 0.55), radius - 1)
@@ -63,8 +64,17 @@ func _draw() -> void:
 		if fraction < 0.3 and label_prefix == "HP":
 			color = fill_color.lerp(UiTheme.HP_LOW, 0.5 + 0.5 * sin(_pulse))
 		var bar := Rect2(inner.position, Vector2(maxf(inner.size.x * fraction, 4.0), inner.size.y))
-		_draw_round(bar, color.darkened(0.25), radius - 1)
-		_draw_round(Rect2(bar.position, Vector2(bar.size.x, bar.size.y * 0.5)), color.lightened(0.08), radius - 1)
+		_draw_round(bar, color.darkened(0.38), radius - 2)
+		# A bright edge and a darker enamel base leave the figures clear.
+		for row in int(bar.size.y) - 2:
+			var t := row / bar.size.y
+			var shade := color.darkened(0.04 + t * 0.35)
+			if row < 3:
+				shade = color.lightened(0.35 - t * 1.6)
+			draw_line(bar.position + Vector2(1, row + 1), Vector2(bar.end.x - 1, bar.position.y + row + 1), shade)
+	for i in range(1, 10):
+		var notch := Vector2(roundf(inner.position.x + inner.size.x * i * 0.1), inner.end.y)
+		draw_line(notch, notch - Vector2(0, 5 if i == 5 else 3), Color("07111998"), 1.2)
 	var font := UiTheme.bold_font()
 	var px := 16
 	var y := floorf((size.y + font.get_ascent(px) - font.get_descent(px)) / 2.0)

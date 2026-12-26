@@ -26,6 +26,8 @@ func run() -> void:
 	expect(game.hud.portrait_asset == asset, "the HUD portrait is the %s (%s)" % [form, game.hud.portrait_asset])
 	expect(game.hud._stat_labels["Lv"].text.begins_with("HD "), "the HUD shows hit dice (%s)" % game.hud._stat_labels["Lv"].text)
 	await screenshot("polymorphed")
+	if form == "fire elemental":
+		await _check_kick(false, "without-legs")
 	mark()
 	game.send_keys(char(24))  # ^X
 	await get_tree().create_timer(1.0).timeout
@@ -58,8 +60,36 @@ func run() -> void:
 		expect(game.world.actors.actors.hero.asset == own and game.hud.portrait_asset == own, "the hero's own look is back (%s, %s)" % [game.world.actors.actors.hero.asset, game.hud.portrait_asset])
 		expect(game.hud._stat_labels["Lv"].text == "Lv 1", "the HUD shows the experience level again (%s)" % game.hud._stat_labels["Lv"].text)
 		await screenshot("own-form")
+		await _check_kick(true, "legs-restored")
 	game.world.floaters.child_entered_tree.disconnect(watch)
 	expect(aerial_sprites.is_empty(), "no rotating tiles while sight returns (%s)" % [aerial_sprites])
+
+
+func _check_kick(available: bool, label: String) -> void:
+	var state := game.state
+	var turn := state.status.turn()
+	expect(state.form_can_kick == available, "the command prompt reflects the current form")
+	var square := state.map.hero + Vector2i.RIGHT
+	await click_cell(square, MOUSE_BUTTON_RIGHT)
+	var menu := game.dialogs.active as ContextMenu
+	if not expect(menu != null, "a square menu is available"):
+		return
+	var found := menu._buttons.any(func(b: Button) -> bool: return b.get_meta("action") == "kick")
+	expect(found == available, "kick only appears when the hero has legs")
+	await screenshot(label)
+	await press(KEY_ESCAPE)
+	await get_tree().create_timer(0.25).timeout
+	await click_control(game.hud.action_bar._buttons.commands)
+	await get_tree().create_timer(0.25).timeout
+	var palette := game.dialogs.active as CommandPalette
+	if not expect(palette != null, "the command list opens"):
+		return
+	await type_text("kick")
+	found = palette.entries.any(func(e: Dictionary) -> bool: return e.get("id") == "kick" or e.get("keys") == "#kick\n")
+	expect(found == available, "commands and shortcuts agree with the square menu")
+	await press(KEY_ESCAPE)
+	await get_tree().create_timer(0.25).timeout
+	expect(state.status.turn() == turn, "checking available actions has no cost")
 
 
 func _quaff_polymorph() -> void:

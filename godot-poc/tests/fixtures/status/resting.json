@@ -1,0 +1,21 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "status/resting",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current", "hp": 9, "maxHp": 16 },
+  "level": {
+    "safeAreaAroundHero": 8,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -4, "dy": -2 },
+      "rows": ["---------", "|.......|", "|.<.....|", "|......>|", "---------"]
+    },
+    "terrain": []
+  },
+  "ground": [],
+  "monsters": [],
+  "inventory": [],
+  "expectedPublicFacts": { "messages": ["injured adventurer with space to rest"] }
+}

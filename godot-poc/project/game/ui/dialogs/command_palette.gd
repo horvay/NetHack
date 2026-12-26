@@ -26,6 +26,10 @@ const CATEGORY_ART := {
 static var recent: Array[String] = []
 
 
+const ROW_HEIGHT := 42
+const ROW_GAP := 4
+
+
 func setup(game_screen: GameScreen, p_mode: String) -> void:
 	screen = game_screen
 	mode = p_mode
@@ -63,11 +67,17 @@ func setup(game_screen: GameScreen, p_mode: String) -> void:
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.follow_focus = true
-	fit_height(_scroll, 542, 254)
+	# Headings and actions share a baseline. Open on complete rows at
+	# each scale so a clipped next action never looks like a choice.
+	var fit := func() -> void:
+		var rows := floori((get_viewport_rect().size.y - 254 + ROW_GAP) / (ROW_HEIGHT + ROW_GAP))
+		_scroll.custom_minimum_size.y = clampi(rows, 7, 12) * (ROW_HEIGHT + ROW_GAP) - ROW_GAP
+	ready.connect(fit)
+	resized.connect(fit)
 	well.add_child(_scroll)
 	list = VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation", 4)
+	list.add_theme_constant_override("separation", ROW_GAP)
 	_scroll.add_child(list)
 	_summary = UiTheme.caption("", UiTheme.INK_DIM, 16)
 	_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -116,15 +126,24 @@ func _source() -> Array:
 			if locks.is_empty() or action.id != "open":
 				here.append(action)
 		var risky := []
+		var walls := []
 		for action in here:
-			if action.id == "rest":
+			if action.id == "rest" or action.get("disabled", false):
 				continue
 			var entry := {"id": "here-" + str(action.id), "label": action.label, "cat": "Available here", "key": readable_keys(str(action.get("command", action.keys))),
 				"keys": action.keys, "danger": str(action.get("danger", "")), "action": action}
 			if entry.danger != "":
 				risky.append(entry)
+			elif GamepadRouter.active and action.id in ["next-wall", "search-many"]:
+				# Y opens the highlighted wall action. A separate press
+				# confirms each walk or search. Never start one on open.
+				if action.primary:
+					walls.push_front(entry)
+				else:
+					walls.append(entry)
 			else:
 				result.append(entry)
+		result = walls + result
 		result.append_array(risky)
 		for id in recent:
 			for command in CommandCatalog.COMMANDS:
@@ -171,6 +190,8 @@ func _refresh(_text: String) -> void:
 	for category in _categories:
 		_categories[category].set_pressed_no_signal(category == _category)
 	entries = _source()
+	if mode == "ui" and not screen.state.form_can_kick:
+		entries = entries.filter(func(c: Dictionary) -> bool: return c.get("id") != "kick" and c.get("keys") != "#kick\n")
 	_scroll.scroll_vertical = 0
 	if entries.is_empty():
 		var empty := UiTheme.caption("No matching actions. Try another name or choose a category." if mode == "ui" else "Press Enter to send this name to NetHack.")
@@ -185,13 +206,14 @@ func _refresh(_text: String) -> void:
 		if mode == "ui" and search.text.strip_edges() == "" and str(command.get("cat", "")) != last_cat:
 			last_cat = str(command.get("cat", ""))
 			var heading := UiTheme.section(last_cat)
-			heading.custom_minimum_size.y = 29
+			heading.custom_minimum_size.y = ROW_HEIGHT
+			heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			heading.add_theme_font_size_override("font_size", 16)
 			list.add_child(heading)
 		var button := Button.new()
 		button.focus_mode = Control.FOCUS_ALL
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		button.custom_minimum_size = Vector2(0, 42)
+		button.custom_minimum_size = Vector2(0, ROW_HEIGHT)
 		var danger := str(command.get("danger", ""))
 		var color := UiTheme.BAD if danger == "serious" else (UiTheme.WARN if danger == "caution" else UiTheme.INK)
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -206,7 +228,7 @@ func _refresh(_text: String) -> void:
 		if desc != "":
 			button.text += "   ·   " + desc
 			button.tooltip_text = desc
-		elif mode == "ui" and Motion.key_hints():
+		elif mode == "ui" and Motion.key_hints() and not GamepadRouter.active:
 			var key := UiTheme.caption(str(command.get("key", "")), UiTheme.GOLD, 16)
 			key.set_anchors_preset(Control.PRESET_FULL_RECT)
 			key.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -303,8 +325,8 @@ func _run(command: Dictionary) -> void:
 	elif id in ["save", "quit"]:
 		# Use the same NetHack confirmation as the pause menu.
 		router.send_command(str(command["keys"]))
-	elif command.has("count"):
-		router.send_counted(int(command.count), str(command["keys"]))
+	elif id == "rest":
+		router.send_rest(int(command.count))
 	else:
 		screen.dialogs.confirm_action(command, router.send_command.bind(str(command["keys"])))
 

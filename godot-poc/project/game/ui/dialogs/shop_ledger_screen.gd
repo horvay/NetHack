@@ -12,7 +12,7 @@ var screen: GameScreen
 var kind := ""  # "goods", "bill", "used"
 var groups: Array = []  # [{heading, rows: [{letter, name, price, each, free}]}]
 var total := -1
-var currency := "zm"
+var currency := "gold"
 var notes: Array = []  # NetHack's other lines ("(There are 2 more unpaid objects on the floor.)")
 
 
@@ -41,7 +41,7 @@ func setup(game_screen: GameScreen, lines: Array, p_kind: String) -> void:
 		"goods":
 			set_title("For sale", "What the shopkeeper asks for each.")
 		"bill":
-			set_title("Your bill", "Unpaid items you carry  ·  you have %d zm" % gold)
+			set_title("Your bill", "Unpaid items you carry  ·  you have %d gold" % gold)
 		"used":
 			set_title("Used up", "Unpaid items you used: you owe for these.")
 	_build()
@@ -106,9 +106,9 @@ func _parse(lines: Array) -> void:
 			"name": b.get_string(2), "price": int(b.get_string(3)), "each": false, "free": false})
 
 
-## "zorkmids" reads "zm"; any other currency NetHack names is kept as it is.
+## "zorkmids" reads "gold"; any other currency NetHack names is kept as it is.
 func _currency(words: String) -> void:
-	currency = "zm" if words.begins_with("zorkmid") else words
+	currency = "gold" if words.begins_with("zorkmid") else words
 
 
 func _build() -> void:

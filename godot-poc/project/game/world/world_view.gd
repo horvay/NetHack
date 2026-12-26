@@ -34,14 +34,27 @@ var _engulf_time := 0.0
 var _dirty := true
 var _vision_image: Image
 var _vision_texture: ImageTexture
-var _zoom_index := 4
+const NORMAL_ZOOM := 4
+var _zoom_index := NORMAL_ZOOM
+var _auto_zoom := false
+var _fit_entry := true
 var _shake := 0.0
 var _hovered := Vector2i(-1, -1)
+var _walk_preview := false
+var _search_hover := false
+var _search_pulse := 0.0
+var _search_tween: Tween
 var _overview := false
 var _panned := false
 var _camera_tween: Tween
 var _bounds := Rect2i()
 var _snap := true
+var _entering_level := false
+var _anchor := Vector2.INF
+var _framed_cell := Wayfinding.NONE
+var _room := Rect2i()
+var left_panel := Rect2()
+var right_panel := Rect2()
 
 
 var _anim_serial := 0
@@ -108,6 +121,7 @@ func setup(game_state: GameState) -> void:
 
 	hover_marker = Node2D.new()
 	hover_marker.draw.connect(_draw_hover)
+	state.searched.connect(hover_marker.queue_redraw)
 	add_child(hover_marker)
 	reticle = Node2D.new()
 	reticle.draw.connect(_draw_reticle)
@@ -120,7 +134,9 @@ func setup(game_state: GameState) -> void:
 	state.request_changed.connect(func(request: Dictionary) -> void:
 		reticle.visible = str(request.get("kind", "")) == "map_target"
 		reticle.queue_redraw()
+		_blocked_aim = false
 		compass.visible = str(request.get("kind", "")) == "direction"
+		hover_marker.queue_redraw()
 		compass.queue_redraw()
 		if (compass.visible or reticle.visible) and _panned:
 			center_hero())
@@ -153,11 +169,14 @@ func setup(game_state: GameState) -> void:
 
 	camera = Camera2D.new()
 	camera.position_smoothing_enabled = true
-	camera.position_smoothing_speed = 7.0
+	camera.position_smoothing_speed = 15.0
 	add_child(camera)
 	camera.make_current()
 	if App.instance:
-		_zoom_index = clampi(App.instance.settings.default_zoom, 0, ZOOMS.size() - 1)
+		var initial := App.instance.settings.default_zoom
+		_auto_zoom = initial == -1
+		if not _auto_zoom:
+			_zoom_index = clampi(initial, 0, ZOOMS.size() - 1)
 	_apply_zoom(false)
 	get_viewport().size_changed.connect(_refit)
 	apply_settings()
@@ -193,29 +212,94 @@ func _process(delta: float) -> void:
 		camera.offset = Vector2.ZERO
 
 
-## Keep a small room in view when the hero stands against a wall. As the
-## known area grows, ease back to following the hero. Work only from tiles
-## the player has seen, with a hard limit on how far the hero can drift.
+## Frame a room once on entry. Opening a door or spotting a distant
+## monster leaves the square under the pointer still, even when the known
+## map grows. A long travel replay waits until the hero reaches the room.
 func _follow_target(hero: Vector2) -> Vector2:
-	var view := get_viewport_rect().size / camera.zoom
-	var span := Vector2(_bounds.size) * TILE
-	var center := (Vector2(_bounds.position) + Vector2(_bounds.size) * 0.5) * TILE
-	# With enlarged UI, reserve room for the dock and keep a margin
-	# around the hero below the minimap and portrait.
-	var short := get_viewport_rect().size.y < 760
-	var target := hero + Vector2(0, (23.0 if short else 48.0) / camera.zoom.y)
-	for axis in 2:
-		var edge := (0.09 if short else 0.20) if axis == 0 else (0.043 if short else 0.105)
-		var drift := minf(view[axis] * edge, TILE * (4.0 if axis == 0 else 1.5))
-		var room := 1.0 - smoothstep(0.66, 1.0, span[axis] / view[axis])
-		target[axis] += clampf(center[axis] - hero[axis], -drift, drift) * room
+	var tile := Vector2i((hero / TILE).floor())
+	if tile == state.map.hero and tile != _framed_cell:
+		_framed_cell = tile
+		if not _room.has_point(tile):
+			_room = state.wayfinding.current_room()
+			if _room.has_area() and not state.map.blind:
+				_anchor = (Vector2(_room.position) + Vector2(_room.size) * 0.5) * TILE
+	if _auto_zoom and _fit_entry and _room.has_area() and right_panel.has_area():
+		_fit_entry = false
+		var index := _entry_zoom()
+		if index != _zoom_index:
+			_zoom_index = index
+			_apply_zoom(false)
+	var window := get_viewport_rect().size
+	var short := window.y < 760
+	var view := window / camera.zoom
+	var drift := (view * (Vector2(0.14, 0.085) if short else Vector2(0.22, 0.135))).min(Vector2(5, 2.5) * TILE)
+	if _anchor == Vector2.INF:
+		_anchor = hero
+	if _room.has_point(tile):
+		var half := Vector2(_room.size - Vector2i.ONE) * (0.5 * TILE)
+		drift = drift.max(half.min(view * Vector2(0.265, 0.18)))
+	elif tile == state.map.hero:
+		# At a passage bend, the previous room can pull the hero nearly
+		# off the side. Leave space ahead for the newly visible doorway.
+		drift = drift.min(view * Vector2(0.103, 0.09))
+	_anchor = _anchor.clamp(hero - drift, hero + drift)
+	var lift := 10.0 if short else 30.0
+	var target := _anchor + Vector2(0, lift / camera.zoom.y)
+	if _room.has_point(tile):
+		target = _frame_walls(target, window)
+	# At high zoom the full room may not fit. Keep the hero and at
+	# least the next step above the dock while following movement.
+	var below := maxf(0.0, (0.5 * window.y - 174.0) / camera.zoom.y - 1.55 * TILE)
+	target.y = maxf(target.y, hero.y - below)
 	return target
 
 
+## Keep the room between the HUD corners or below them. At a large
+## zoom protect the centers of the tiles even if the masonry won't fit.
+## Use fixed room bounds, never new information behind an opened door.
+func _frame_walls(target: Vector2, window: Vector2) -> Vector2:
+	var span := Vector2(_room.size + Vector2i(2, 2)) * TILE * camera.zoom
+	var margin := (window - span) * 0.5
+	if margin.x < 0 or margin.y < 68.0 or not right_panel.has_area():
+		return target
+	var center := (Vector2(_room.position) + Vector2(_room.size) * 0.5) * TILE
+	var top_left := margin + (center - target) * camera.zoom
+	var left := left_panel.end.x + 8.0
+	var right := right_panel.position.x - 8.0
+	var top := minf(top_left.y, window.y - 176.0 - span.y)
+	if right - left < span.x:
+		# Clearing the shorter panel usually frees enough width. Leave
+		# the opposite corner clear by sliding sideways when possible.
+		var under := minf(left_panel.end.y, right_panel.end.y) + 6.0
+		if window.x - 8.0 - left < span.x and right - 8.0 < span.x:
+			under = maxf(left_panel.end.y, right_panel.end.y) + 6.0
+		var dock := 130.0 if window.y < 760.0 else 146.0
+		top = maxf(top, minf(under, window.y - dock - span.y))
+	if top >= left_panel.end.y + 4:
+		left = 8.0
+	if top >= right_panel.end.y + 4:
+		right = window.x - 8.0
+	var spill := maxf(0, (span.x - (right - left)) * 0.5)
+	var x := clampf(top_left.x, left - spill, right + spill - span.x)
+	var offset := Vector2(clampf(x, 0.0, window.x - span.x), top) - top_left
+	# Allow a full corner to clear the larger text settings while
+	# keeping at least one tile of free space in front of the hero.
+	var leash := camera.zoom * TILE * Vector2(2, 1)
+	return target - offset.clamp(-leash, leash) / camera.zoom
+
+
 func _rebuild() -> void:
+	hover_marker.queue_redraw()
+	var previous := _bounds
 	_bounds = explored_bounds()
+	if _overview and not previous.encloses(_bounds):
+		_fit_overview(Motion.enabled())
 	terrain.refresh()
-	actors.sync()
+	if _entering_level:
+		# The last batch of a run can include steps from the old floor.
+		skip_animation()
+	actors.sync(_entering_level)
+	_entering_level = false
 	var hero := actors.hero_node()
 	if hero:
 		# Blindness hides the surroundings, never your own position.
@@ -282,7 +366,24 @@ func _clamped_camera_target(target: Vector2) -> Vector2:
 	return result
 
 
+# Only public branch names change the surrounding scenery. Never infer
+# an approaching special room, the direction of a passage or a secret.
+const BACKGROUNDS := {
+	"Gnomish Mines": preload("res://assets/scenery/mines.png"),
+	"Gehennom": preload("res://assets/scenery/underworld.png"),
+	"Dungeons of Doom": preload("res://assets/scenery/vault.png"),
+}
+
+
 func _on_level_changed(_depth: int) -> void:
+	_entering_level = true
+	_fit_entry = true
+	_anchor = Vector2.INF
+	_framed_cell = Wayfinding.NONE
+	_room = Rect2i()
+	if backdrop_material:
+		var branch := state.map.dungeon.trim_prefix("The ")
+		backdrop_material.set_shader_parameter("cavern", BACKGROUNDS.get(branch, preload("res://assets/scenery/chasm.png")))
 	if _panned or _overview:
 		center_hero()
 	# Snap once the new hero and the explored bounds have both arrived.
@@ -313,8 +414,28 @@ func shake(strength := 1.0) -> void:
 	_shake = maxf(_shake, strength)
 
 
+## Pick a scale for the first room on a floor. Keep it for exploration
+## so opening a door or passing between rooms never changes tile size.
+## At least 1.5x even for sprawling floors. Overview fits the entire map.
+func _entry_zoom() -> int:
+	if not _room.has_area() or not right_panel.has_area():
+		return NORMAL_ZOOM
+	var window := get_viewport_rect().size
+	var scale := App.instance.settings.ui_scale if App.instance else 1.0
+	var space := right_panel.position.x - left_panel.end.x - 16
+	var bottom := 130 if window.y < 760 else 146
+	for index in range(NORMAL_ZOOM, 2, -1):
+		var unit := TILE * float(ZOOMS[index]) / scale
+		var room := Vector2(_room.size + Vector2i(2, 2)) * unit
+		var top := 118.0 if room.x <= space else maxf(left_panel.end.y, right_panel.end.y) + 6
+		if room.x <= window.x - 16 and room.y + top + bottom <= window.y + unit * 0.25:
+			return index
+	return 2
+
+
 func set_zoom_index(index: int) -> void:
-	_zoom_index = clampi(index, 0, ZOOMS.size() - 1)
+	_auto_zoom = index == -1
+	_zoom_index = _entry_zoom() if _auto_zoom else clampi(index, 0, ZOOMS.size() - 1)
 	if _overview:
 		center_hero()
 	else:
@@ -330,7 +451,7 @@ func zoom_in() -> void:
 
 func zoom_out() -> void:
 	if not _overview:
-		set_zoom_index(_zoom_index - 1)
+		set_zoom_index(maxi(0, _zoom_index - 1))
 
 
 ## The interface-size slider enlarges controls without magnifying the
@@ -341,6 +462,7 @@ func _normal_zoom() -> float:
 
 
 func _refit() -> void:
+	_fit_entry = true
 	if _overview:
 		_fit_overview(false)
 	else:
@@ -431,7 +553,7 @@ func explored_bounds() -> Rect2i:
 
 func _draw_beacon() -> void:
 	var scale := 1.0 / maxf(camera.zoom.x, 0.05)
-	var t := fmod(Time.get_ticks_msec() / 1000.0, 1.4) / 1.4
+	var t := fmod(Time.get_ticks_msec() / 1000.0, 1.4) / 1.4 if Motion.enabled() else 0.28
 	var radius := (10.0 + 26.0 * t) * scale
 	beacon.draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(1.0, 0.85, 0.4, 1.0 - t), 3.0 * scale)
 	beacon.draw_circle(Vector2.ZERO, 6.0 * scale, Color(1.0, 0.85, 0.4, 0.9))
@@ -460,10 +582,12 @@ func screen_of_cell(cell: Vector2i) -> Vector2:
 	return get_canvas_transform() * (Vector2(cell * TILE) + Vector2(TILE, TILE) * 0.5)
 
 
-func set_hovered(cell: Vector2i) -> void:
-	if cell == _hovered:
+func set_hovered(cell: Vector2i, walk := false) -> void:
+	if cell == _hovered and _walk_preview == walk:
 		return
 	_hovered = cell
+	_walk_preview = walk
+	cell_hovered.emit(cell)
 	hover_marker.queue_redraw()
 	if compass.visible:
 		compass.queue_redraw()
@@ -479,23 +603,158 @@ func preview_direction(cell: Vector2i, enabled: bool, valid := true) -> void:
 	compass.queue_redraw()
 
 
+var _route_target := Wayfinding.NONE
+var _preview_walls := false
+
+
+func preview_route(destination: Vector2i, walls := false) -> void:
+	_route_target = destination
+	_preview_walls = walls
+	hover_marker.queue_redraw()
+
+
+func show_search_area(enabled: bool) -> void:
+	_search_hover = enabled
+	hover_marker.queue_redraw()
+
+
+func pulse_search() -> void:
+	if _search_tween and _search_tween.is_valid():
+		_search_tween.kill()
+	_search_tween = create_tween()
+	if Motion.enabled():
+		_search_tween.tween_method(_set_pulse, 1.0, 0.0, 0.62).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	else:
+		_set_pulse(0.8)
+		_search_tween.tween_interval(0.35)
+		_search_tween.tween_callback(_set_pulse.bind(0.0))
+
+
+func _set_pulse(value: float) -> void:
+	_search_pulse = value
+	hover_marker.queue_redraw()
+
+
+func _draw_search_area(origin: Vector2i, preview := false) -> void:
+	# Mark all eight cells equally, even bare rock and unexplored squares.
+	# The hero's reach is public. The contents of those squares aren't.
+	for step: Vector2i in GameState.DIRECTION_ORDER:
+		var pos := origin + step
+		if pos.x <= 0 or not MapModel.in_bounds(pos):
+			continue
+		var box := Rect2(pos * TILE, Vector2.ONE * TILE).grow(-1.0)
+		var dark: bool = not state.map.is_explored(pos) or Terrain.classify(state.map.cell(pos)).kind == Terrain.Kind.STONE
+		var dead_end := origin == state.map.hero and state.wayfinding.at_passage_end()
+		if preview and not (dead_end and dark):
+			if state.map.is_explored(pos) and Terrain.classify(state.map.cell(pos)).kind == Terrain.Kind.WALL:
+				hover_marker.draw_rect(box, Color(UiTheme.GOLD, 0.13))
+				hover_marker.draw_rect(box, Color(UiTheme.GOLD, 0.65), false, 0.9)
+			continue
+		# Show coverage in dark dead ends only while the search squares
+		# are drawn. A floating marker in the dark would imply a wall.
+		var tally := int(state.wayfinding.searched.get(pos, 0))
+		if tally and dark:
+			StairsBadges.draw_search_marks(hover_marker, ActorLayer.cell_center(pos), tally, not _overview)
+		var strength := maxf(_search_pulse, 0.7 if _search_hover else 0.48)
+		hover_marker.draw_rect(box, Color(UiTheme.GOLD, 0.19 * strength))
+		hover_marker.draw_rect(box, Color(UiTheme.GOLD, 0.96 * strength), false, 0.9)
+		if Motion.enabled() and _search_pulse > 0.0:
+			hover_marker.draw_rect(box.grow(-10.0 * _search_pulse), Color(UiTheme.INK, _search_pulse), false, 0.7)
+
+
+func _draw_walk(intent: Dictionary) -> void:
+	var destination: Vector2i = intent.get("destination", _hovered)
+	var path := state.wayfinding.path_to(destination)
+	var previous := ActorLayer.cell_center(state.map.hero)
+	for pos in path:
+		var center := ActorLayer.cell_center(pos)
+		# Weapons and helms can extend right to the tile boundary.
+		# Start the trail on the far side of the hero's outline.
+		var dot := previous.lerp(center, 0.66 if pos == path[0] else 0.5)
+		hover_marker.draw_circle(dot, 2.4, Color("061216bb"))
+		hover_marker.draw_circle(dot, 1.48, UiTheme.TEAL)
+		if pos != destination:
+			hover_marker.draw_circle(center, 2.7, Color("061216c8"))
+			hover_marker.draw_circle(center, 1.8, UiTheme.TEAL)
+		elif destination != _hovered:
+			if state.wayfinding.passages.has(destination):
+				var frame := Rect2(center - Vector2(15, 15), Vector2(30, 30))
+				hover_marker.draw_rect(frame, Color("061216bb"), false, 2.4)
+				hover_marker.draw_rect(frame, UiTheme.TEAL, false, 1.25)
+			else:
+				hover_marker.draw_arc(center, 8, 0, TAU, 24, UiTheme.TEAL, 1.4, true)
+		previous = center
+
+
+func _draw_search_marks() -> void:
+	for pos: Vector2i in state.wayfinding.searched:
+		if not state.map.is_explored(pos) or Terrain.classify(state.map.cell(pos)).kind != Terrain.Kind.WALL:
+			continue
+		# An amber chalk mark means "tried here", never "nothing here".
+		var delta := (pos - state.map.hero).abs()
+		var nearby := maxi(delta.x, delta.y) == 1 and not _overview
+		StairsBadges.draw_search_marks(hover_marker, ActorLayer.cell_center(pos), int(state.wayfinding.searched[pos]), nearby)
+
+
 func _draw_hover() -> void:
-	if not state.map.can_point_at(_hovered):
+	var can_walk: bool = not compass.visible and not reticle.visible and state.request.get("kind") == "command" and not state.map.blind
+	var intent := {}
+	if can_walk and _walk_preview and state.map.can_point_at(_hovered):
+		intent = CellActions.click_intent(state, _hovered)
+		if intent.id in ["travel", "approach"]:
+			_draw_walk(intent)
+	var searching: bool = _search_hover or _search_pulse > 0 or intent.get("id") == "search"
+	if can_walk and (state.wayfinding.can_search_many() or searching):
+		_draw_search_marks()
+	if can_walk and searching:
+		_draw_search_area(state.map.hero)
+	elif can_walk and state.wayfinding.can_search_many() and _route_target == Wayfinding.NONE and intent.is_empty():
+		# Keep the same wall outlines when a previewed walk ends. The
+		# pointer can stay over the dock without another motion event.
+		_draw_search_area(state.map.hero, true)
+	if (can_walk or reticle.visible) and _route_target != Wayfinding.NONE:
+		if _preview_walls and state.wayfinding.stalled:
+			_draw_search_area(_route_target, true)
+		_draw_walk({"destination": _route_target})
+	# Keep the cursor visible while crossing gaps in the explored map.
+	var browsing := _overview and GamepadRouter.active and MapModel.in_bounds(_hovered)
+	if not browsing and not state.map.can_point_at(_hovered):
 		return
 	var rect := Rect2(_hovered * TILE, Vector2(TILE, TILE))
-	var color := UiTheme.TEAL if reticle.visible else UiTheme.GOLD
+	var color := UiTheme.TEAL if reticle.visible or intent.get("id") == "travel" else UiTheme.GOLD
+	if intent.get("id") in ["attack", "target"]:
+		color = UiTheme.BAD
+		if intent.get("clear", false):
+			_draw_ray(hover_marker, state.map.hero, _hovered, UiTheme.GOLD)
+		else:
+			_draw_shot_hint(intent)
 	if compass.visible:
 		var step := InputRouter.aim_step(_hovered - state.map.hero)
 		var dir := "." if step == Vector2i.ZERO else state.direction_key(step)
 		color = UiTheme.TEAL if state.offers_direction(str(state.request.get("query", "")), dir) else UiTheme.BAD
+		if not InputRouter.in_line(_hovered - state.map.hero):
+			color = UiTheme.BAD
 	if _blocked_aim:
 		color = UiTheme.BAD
+		if CellActions._hostile(state, _hovered):
+			_draw_shot_hint(CellActions.shot_obstacle(state, _hovered))
 	hover_marker.draw_rect(rect.grow(-1), Color(color, 0.12))
 	hover_marker.draw_rect(rect.grow(-1), Color(color, 0.70), false, 1.0)
 	for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE]:
 		var at: Vector2 = rect.position + corner * rect.size
 		var d: Vector2 = Vector2.ONE - corner * 2
 		hover_marker.draw_polyline(PackedVector2Array([at + Vector2(6 * d.x, 0), at, at + Vector2(0, 6 * d.y)]), color, 1.5)
+	if intent.get("id") == "push":
+		StairsBadges.draw_push(hover_marker, rect.get_center(), Vector2(_hovered - state.map.hero), TILE)
+
+
+func _draw_shot_hint(intent: Dictionary) -> void:
+	var cell: Vector2i = intent.get("blocker", intent.get("position", Wayfinding.NONE))
+	if cell == Wayfinding.NONE:
+		return
+	var offset := Vector2.ONE * TILE * 0.5
+	StairsBadges.draw_shot(hover_marker, Vector2(state.map.hero * TILE) + offset, Vector2(_hovered * TILE) + offset,
+			Vector2(cell * TILE) + offset, TILE, intent.has("blocker"))
 
 
 ## Animated brackets around NetHack's cursor while it asks for a position.
@@ -553,8 +812,10 @@ func _play_animation(frames: Array) -> void:
 		if at.x >= 0 and (path.is_empty() or path[-1] != at):
 			path.append(at)
 	if path.size() > 1:
-		actors.walk_path("hero", path, BEAT * 1.6)
-	_hold_back_landings(frames)
+		# A long journey can end in combat. Keep the hero in sync with
+		# the minimap and damage indicators by bounding the total replay.
+		actors.walk_path("hero", path, minf(BEAT * 1.6, 0.42 / (path.size() - 1)))
+	var headings := _prepare_flight(frames)
 	# Cells that show something transient: different from the settled map.
 	var shown := {}
 	var any_transient := false
@@ -565,14 +826,15 @@ func _play_animation(frames: Array) -> void:
 			var same := settled != null and int(settled.get("glyph", -1)) == int(event.get("glyph", -2))
 			# Restoring sight can repaint the entire floor between beats.
 			# Only an object in flight or an effect belongs above the map.
-			if same or not (_is_flying_object(event) or EffectLayer.is_flash(_beat_cmap(event))):
+			var missile: bool = headings.has(index) and int(event.get("glyph", -1)) == headings[index].glyph
+			if same or not (missile or EffectLayer.is_flash(_beat_cmap(event))):
 				shown.erase(index)
 			else:
 				shown[index] = event
 				any_transient = true
 		if not any_transient:
 			continue
-		_draw_beat(shown)
+		_draw_beat(shown, headings)
 		await get_tree().create_timer(BEAT * (2.0 if _is_explosion(shown) else 1.0)).timeout
 		if serial != _anim_serial:
 			return
@@ -590,13 +852,32 @@ static func _beat_cmap(event: Dictionary) -> int:
 
 ## A thrown or fired object is already in its landing cell on the settled
 ## map: keep it out of sight there until the replayed flight arrives.
-func _hold_back_landings(frames: Array) -> void:
+## Read the direction from consecutive glyphs so a missile fired at the
+## hero also points the right way, without inferring an unseen shooter.
+func _prepare_flight(frames: Array) -> Dictionary:
 	var last := {}
+	var headings := {}
+	var previous := {}
 	for frame in frames:
+		var current := {}
 		for index in frame.cells:
 			var event: Dictionary = frame.cells[index]
-			if _is_flying_object(event):
-				last[int(event.get("glyph", -1))] = Vector2i(index % MapModel.WIDTH, index / MapModel.WIDTH)
+			if not _is_flying_object(event):
+				continue
+			var glyph := int(event.get("glyph", -1))
+			var cell := Vector2i(index % MapModel.WIDTH, index / MapModel.WIDTH)
+			current[glyph] = cell
+			# A pet walking over a chest can uncover it many times during
+			# rest. Require motion between beats before painting an object
+			# over an actor or hiding a possible landing on the floor.
+			var from: Vector2i = previous.get(glyph, cell)
+			var step := cell - from
+			if step.length_squared() in [1, 2]:
+				var flight := {"direction": Vector2(step), "glyph": glyph}
+				headings[MapModel.index_of(from)] = flight
+				headings[index] = flight
+				last[glyph] = cell
+		previous = current
 	for glyph in last:
 		var at: Vector2i = last[glyph]
 		for dy in [-1, 0, 1]:
@@ -606,6 +887,21 @@ func _hold_back_landings(frames: Array) -> void:
 					terrain.held_back[cell] = true
 	if not terrain.held_back.is_empty():
 		terrain.refresh()
+	return headings
+
+
+## Pixel artists drew most tips toward the upper right. Bolts, darts
+## and a few other weapons use different orientations in the tile set.
+static func _flight_angle(id: String, heading: Vector2) -> float:
+	if heading != Vector2.ZERO:
+		if id == "crossbow-bolt":
+			return heading.angle() - PI
+		if id in ["dart", "silver-arrow", "stiletto", "ya"]:
+			return heading.angle() - 3.0 * PI / 4.0
+		if id.ends_with("arrow") or id.ends_with("dagger") or id.ends_with("spear") \
+				or id in ["aklys", "athame", "javelin", "knife"]:
+			return heading.angle() + PI / 4.0
+	return 0.0
 
 
 func _release_landings() -> void:
@@ -622,7 +918,7 @@ func _is_explosion(shown: Dictionary) -> bool:
 	return false
 
 
-func _draw_beat(shown: Dictionary) -> void:
+func _draw_beat(shown: Dictionary, headings: Dictionary) -> void:
 	_clear_anim_nodes()
 	var resolver := TileResolver.shared()
 	for index in shown:
@@ -669,12 +965,13 @@ func _draw_beat(shown: Dictionary) -> void:
 		sprite.texture = tex
 		sprite.position = center
 		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		sprite.rotation = randf_range(-0.6, 0.6)
+		var heading: Vector2 = headings[index].direction
+		sprite.rotation = _flight_angle(id, heading)
 		floaters.add_child(sprite)
 		_anim_nodes.append(sprite)
 		var trail := Sprite2D.new()
 		trail.texture = effects._glow_texture
-		trail.position = center
+		trail.position = center - heading.normalized() * 6.0
 		trail.scale = Vector2(0.6, 0.6)
 		trail.modulate = Color(1, 0.95, 0.8, 0.35)
 		var add_trail := CanvasItemMaterial.new()
@@ -687,6 +984,10 @@ func _draw_beat(shown: Dictionary) -> void:
 ## Direction prompts: a chevron in each of the 8 directions around the hero
 ## (or only those NetHack lists),
 ## brighter where something is (a creature, a door), plus the hover cell.
+func _draw_ray(canvas: Node2D, origin: Vector2i, end: Vector2i, color: Color) -> void:
+	StairsBadges.draw_ray(canvas, ActorLayer.cell_center(origin), ActorLayer.cell_center(end), TILE, color)
+
+
 func _draw_compass() -> void:
 	var hero := state.map.hero
 	if hero.x < 0:
@@ -694,32 +995,43 @@ func _draw_compass() -> void:
 	var center := Vector2(hero * TILE) + Vector2(TILE, TILE) * 0.5
 	var query := str(state.request.get("query", ""))
 	var delta := _hovered - hero
-	var aim := InputRouter.aim_step(delta) if not _blocked_aim and MapModel.in_bounds(_hovered) else Vector2i.ZERO
+	var pointing := MapModel.in_bounds(_hovered)
+	var aim := InputRouter.aim_step(delta) if not _blocked_aim and pointing else Vector2i.ZERO
 	if aim != Vector2i.ZERO and state.offers_direction(query, state.direction_key(aim)):
 		# The visible line shows the actual snapped direction. It says
 		# nothing about range, unseen squares or whether the attack will hit.
 		var distance := maxi(absi(delta.x), absi(delta.y))
+		var last := hero
+		var color := UiTheme.TEAL
 		for i in range(1, distance + 1):
 			var tile := hero + aim * i
 			if not state.map.is_explored(tile):
 				break
+			last = tile
+			if CellActions.is_friendly(state.map.cell(tile)):
+				color = UiTheme.WARN
 			var rect := Rect2(tile * TILE, Vector2(TILE, TILE)).grow(-1)
-			compass.draw_rect(rect, Color(UiTheme.TEAL, 0.14))
-			compass.draw_rect(rect, Color(UiTheme.TEAL, 0.80 if i == distance else 0.44), false, 1.0)
+			compass.draw_rect(rect, Color(color, 0.15))
+			compass.draw_rect(rect, Color(color, 0.85 if i == distance else 0.44), false, 1.0)
+		if last != hero:
+			_draw_ray(compass, hero, last, color)
 	for dir in GameState.DIRECTION_ORDER:
 		# Only the directions NetHack offers, when it lists them ([>]).
 		if not state.offers_direction(query, state.direction_key(dir)):
 			continue
 		var cell: Vector2i = hero + dir
 		var c := state.map.cell(cell)
-		var interesting: bool = str(c.get("actorId", "")) != "" or Terrain.classify(c).kind in [Terrain.Kind.DOOR_CLOSED, Terrain.Kind.DOOR_OPEN]
-		var tip := center + Vector2(dir) * TILE * 0.60
+		var interesting: bool = state.map.is_explored(cell) and (str(c.get("actorId", "")) != "" or Terrain.classify(c).kind in [Terrain.Kind.DOOR_CLOSED, Terrain.Kind.DOOR_OPEN])
+		var tip := center + Vector2(dir) * TILE * 0.48
 		var normal := Vector2(dir).normalized()
-		var side := Vector2(-normal.y, normal.x) * 6.0
-		var color := UiTheme.TEAL if dir == aim else Color(UiTheme.GOLD, 0.95 if interesting else 0.73)
-		var arrow := PackedVector2Array([tip - side, tip + normal * 5.0, tip + side])
-		compass.draw_polyline(arrow, Color(0, 0, 0, 0.74), 4.0, true)
+		var side := Vector2(-normal.y, normal.x) * 5.0
+		var active: bool = dir == aim
+		var color := UiTheme.TEAL if active else Color(UiTheme.GOLD, 0.46 if pointing else 0.92)
+		var arrow := PackedVector2Array([tip - side, tip + normal * 3.2, tip + side])
+		compass.draw_polyline(arrow, Color("09131a98" if pointing and not active else "09131af2"), 5.0, true)
 		compass.draw_polyline(arrow, color, 2.5, true)
-		if interesting and dir != aim:
+		# In prepared aim, a gold outline on every nearby creature
+		# looks like a selection, including friendly pets.
+		if interesting and not pointing and state.request.get("kind") == "direction":
 			compass.draw_rect(Rect2(cell * TILE, Vector2(TILE, TILE)).grow(-1), Color(UiTheme.GOLD, 0.6), false, 1.5)
-	compass.draw_arc(center, TILE * 0.62, 0, TAU, 32, Color(UiTheme.GOLD, 0.35), 1.0)
+	compass.draw_arc(center, TILE * 0.53, 0, TAU, 32, Color(UiTheme.GOLD, 0.35), 1.0)

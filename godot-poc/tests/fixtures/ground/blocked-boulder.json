@@ -1,0 +1,25 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "ground/blocked-boulder",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 6,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -3, "dy": -2 },
+      "rows": ["------------", "|..........|", "|..<.......|", "|.........>|", "------------"]
+    },
+    "terrain": []
+  },
+  "ground": [
+    { "at": { "dx": 1, "dy": 0 }, "object": { "typeId": "BOULDER", "quantity": 1 } }
+  ],
+  "inventory": [],
+  "monsters": [
+    { "typeId": "JACKAL", "at": { "dx": 2, "dy": 0 }, "attitude": "hostile", "asleep": false }
+  ],
+  "expectedPublicFacts": { "mapAffordances": ["boulder"] }
+}

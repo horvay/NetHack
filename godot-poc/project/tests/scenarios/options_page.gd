@@ -51,7 +51,8 @@ func run() -> void:
 			await click_control(help)
 			var described := await _wait_options(again.get_instance_id())
 			if expect(described != null and described.help_shown, "descriptions shown"):
-				expect(str(_option(described, "autopickup").help) != "", "NetHack's help under autopickup (%s)" % _option(described, "autopickup").help)
+				expect(_option(described, "autopickup").help == "automatically pick up objects", "help belongs to the toggle")
+				expect(_option(described, "autopickup exceptions").get("help") == "edit autopickup exceptions", "the separate exceptions picker keeps its help")
 				await screenshot("options-described")
 				await press(KEY_ESCAPE)
 	await wait_for_command_prompt()

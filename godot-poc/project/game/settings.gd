@@ -11,7 +11,7 @@ var reduced_motion := false
 var screen_shake := true
 var master_volume := 0.7
 var music_volume := 0.6
-var default_zoom := 4
+var default_zoom := -1  # Auto. Older saves retain their numeric zoom step.
 var show_key_hints := true
 var confirm_dangerous := true
 var ascii_overlay := false
@@ -24,6 +24,8 @@ var game_sounds := true
 ## Follow-up actions after "This door is locked" (Electron's contextual
 ## prompts): off | essential (only with an unlocking tool) | full.
 var contextual_prompts := "full"
+var exploration_tips := true
+var seen_tips := PackedStringArray()
 var minimap_size := "medium"    # small | medium | large
 var fullscreen := false
 ## NetHack's rest_on_space: Space waits a turn (as in Electron). Off, as in
@@ -69,6 +71,8 @@ static func load_or_default() -> Settings:
 		settings.keep_diagnostics = file.get_value("advanced", "keep_diagnostics", settings.keep_diagnostics)
 		settings.interface_sounds = file.get_value("audio", "interface_sounds", settings.interface_sounds)
 		settings.game_sounds = file.get_value("audio", "game_sounds", settings.game_sounds)
+		settings.exploration_tips = file.get_value("gameplay", "exploration_tips", true)
+		settings.seen_tips = file.get_value("gameplay", "seen_tips", PackedStringArray())
 		settings.contextual_prompts = file.get_value("gameplay", "contextual_prompts", settings.contextual_prompts)
 		settings.minimap_size = file.get_value("display", "minimap_size", settings.minimap_size)
 		settings.fullscreen = file.get_value("display", "fullscreen", settings.fullscreen)
@@ -82,8 +86,16 @@ static func os_reduces_motion() -> bool:
 	return DisplayServer.has_method("accessibility_should_reduce_animation") and int(DisplayServer.call("accessibility_should_reduce_animation")) == 1
 
 
-## Writes the settings; false (and nothing changed) when the file can't be
-## written.
+func remember_tip(id: String) -> void:
+	if id in seen_tips:
+		return
+	seen_tips.append(id)
+	# Never overwrite damaged preferences just because a hint appeared.
+	if load_error.is_empty():
+		save()
+
+
+## Writes the settings, returning false when the file can't be written.
 func save() -> bool:
 	var file := ConfigFile.new()
 	file.set_value("gameplay", "autopickup", autopickup)
@@ -103,6 +115,8 @@ func save() -> bool:
 	file.set_value("audio", "interface_sounds", interface_sounds)
 	file.set_value("audio", "game_sounds", game_sounds)
 	file.set_value("gameplay", "contextual_prompts", contextual_prompts)
+	file.set_value("gameplay", "exploration_tips", exploration_tips)
+	file.set_value("gameplay", "seen_tips", seen_tips)
 	file.set_value("display", "minimap_size", minimap_size)
 	file.set_value("display", "fullscreen", fullscreen)
 	file.set_value("gameplay", "rest_on_space", rest_on_space)

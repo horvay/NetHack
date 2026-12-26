@@ -27,7 +27,12 @@ func run() -> void:
 	# changes, while it is still on screen.
 	var arrival := {}
 	game.state.level_changed.connect(func(_depth: int) -> void:
+		if DisplayServer.get_name() != "headless":
+			_check_first_frame()
 		await screenshot("level-2-arrival", 0.5)
+		expect(get_viewport().get_visible_rect().has_point(game.world.screen_of_cell(game.state.map.hero)), "the landing square stays on screen during the fade")
+		var notice := game.hud.feed._notice
+		expect(not is_instance_valid(notice) or not notice.text.begins_with("Choose "), "no drilling directions follow Indy to the next floor")
 		arrival["banner"] = game.hud.level_banner.modulate.a, CONNECT_ONE_SHOT)
 	for attempt in 8:
 		if game.state.map.depth >= 2:
@@ -49,20 +54,21 @@ func run() -> void:
 			var chips: Array = game.dialogs.banner_chips.get_children().filter(func(b: Node) -> bool: return not b.is_queued_for_deletion()).map(func(b: Button) -> String: return b.text)
 			note("banner chips: %s" % [chips])
 			expect(not chips.any(func(t: String) -> bool: return t.begins_with("Up")), "no Up chip when digging up isn't offered")
-			expect(game.dialogs.banner_label.text.contains("Choose down."), "the banner names only the offered direction (%s)" % game.dialogs.banner_label.text)
+			expect(game.dialogs.banner_label.text.contains("Choose the floor."), "the banner names only the offered direction (%s)" % game.dialogs.banner_label.text)
 			for dir in GameState.DIRECTION_ORDER:
 				if offered != "" and not offered.contains(game.state.direction_key(dir)):
 					var since := events.size()
 					await click_cell(game.state.map.hero + dir)
 					await get_tree().create_timer(0.2).timeout
 					expect(events_named("bridge_command", since).is_empty() and game.state.request.get("kind") == "direction", "a click on a direction NetHack didn't offer sends nothing")
+					expect(game.hud.feed._notice.text == "Choose the floor.", "the direction is available while still choosing")
 					await screenshot("dig-refused-click")
 					break
 			var before_pad := events.size()
 			for button in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_A, JOY_BUTTON_DPAD_UP]:
 				await _tap(button)
 			expect(game.state.request.get("kind") == "direction" and events_named("bridge_prompt_answer", before_pad).is_empty(), "the pad also ignores unavailable directions")
-			expect(game.dialogs.banner_chips.get_child(0).text == "Down  RB", "the hint changes with the input device")
+			expect(game.dialogs.banner_chips.get_child(0).text == "Floor  RB", "the controller labels the floor separately from south")
 			expect(not game.hud.inspector.visible, "switching to the controller clears the mouse inspector")
 			await screenshot("pad-down")
 			await _tap(JOY_BUTTON_RIGHT_SHOULDER)
@@ -162,6 +168,19 @@ func run() -> void:
 		expect(game.dialogs.active is HistoryPanel and game.dialogs.owns_input(), "clicking a feed line opens the message history")
 		await screenshot("history-from-feed")
 		await press(KEY_ESCAPE)
+
+
+## A 31-square change of position must never replay on the new floor.
+## Waiting until the camera stops would miss the first incorrect frame.
+func _check_first_frame() -> void:
+	await RenderingServer.frame_post_draw
+	var hero := game.world.actors.hero_node()
+	if not expect(hero != null, "the hero is present in the first frame on the new floor"):
+		return
+	var position := hero.get_global_transform_with_canvas().origin
+	var edge := 0.5 * WorldView.TILE * game.world.camera.zoom.x
+	expect(hero.position.is_equal_approx(ActorLayer.cell_center(game.state.map.hero)), "Indy already occupies the new cell")
+	expect(get_viewport().get_visible_rect().grow(-edge).has_point(position), "the full hero is framed on arrival at %s" % position)
 
 
 func _down_stairs() -> Vector2i:

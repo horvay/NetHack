@@ -139,7 +139,7 @@ Every input wait is announced by an event **before** the bridge blocks:
 1. `shim_update_inventory`: a full inventory snapshot, `reason` -2 for
    `nh_poskey` or -1 for `nhgetch`.
 2. `shim_spell_availability`.
-3. With extended events on, `bridge_vision` (only when it changed).
+3. With extended events on, `bridge_vision` when it changes or after a map clear.
 
 Yes/no, getlin, ext-cmd and menu waits do **not** get this snapshot.
 
@@ -167,6 +167,35 @@ after NetHack consumes the key.
 
 Rules that follow from this:
 
+- With NetHack's time option enabled, extended command prompts include
+  `turn`. Travel can defer ordinary time updates. This value is the turn
+  reached by the previous command, including any stationary searches
+  after travel. Older cores use the regular status updates alone.
+- Extended command prompts can include `visiblePetNames`, keyed by map
+  actor ID. This replaces the previous set, including when omitted
+  (empty). Renaming a pet can leave the glyph unchanged. Only named,
+  tame pets in sight with a pet glyph are included, never during
+  blindness or hallucination.
+- `visibleCreatureStatus` on an extended command prompt maps visible actor IDs to the same conditions as `creaturePublic.status`. An empty list means the creature currently has no visible conditions. Replace the previous set each time. A monster can wake up without changing its glyph. Blindness and hallucination suppress this update.
+- A command prompt carries `formCanKick: false` when the hero's current
+  anatomy rules out a kick. Its absence means the interface can offer
+  Kick again. NetHack still checks injuries, burden and circumstances
+  when the hero tries. This flag never describes a target.
+- `canForceLock: true` means the wielded item passes the native weapon
+  check for forcing locks. The extended prompt omits it otherwise.
+  This describes the hero’s equipment. It reveals nothing about the
+  presence or state of a container.
+- `canStruggle: true` on an extended command prompt means the hero is
+  caught in a bear trap, a web or a pit. This is the condition the hero
+  can inspect, even with the optional Trap status disabled. Omit the
+  field when free. The client sends one ordinary movement attempt per
+  choice. No target, hidden trap location or escape counter is sent.
+- Extended command prompts include `confirmsPrayer` and `confirmsTrap`,
+  the player’s current `paranoid_confirmation` settings. When enabled,
+  leave the confirmation to NetHack. Its trap check covers ordinary
+  steps onto known threats. The interface keeps a fallback when stunned
+  or confused and on older cores that omit these fields. A deliberate
+  descent through a shaft has its own warning.
 - **"Ready for a new command"** means `bridge_command_prompt` whose
   `transactionId == requestId`. When the `transactionId` belongs to an
   earlier key (for example `shim-command-11-70`), NetHack is still inside a
@@ -202,7 +231,7 @@ Common conventions:
 | Event | Fields | When |
 |---|---|---|
 | `bridge_start` | — | First line. |
-| `bridge_seed` | `seed` (decimal string), `source`: `"NH_ELECTRON_CHOSEN_SEED"`, `"NETHACK_SEED"` or `"system"` | Each time NetHack asks for a seed. **Usually twice** at startup. |
+| `bridge_seed` | `seed` (decimal string), `source`: `"NH_ELECTRON_CHOSEN_SEED"`, `"NETHACK_SEED"` or `"system"` | Each time NetHack asks for a seed, including for the display RNG. The number of requests varies. |
 | `bridge_seed_invalid` | `value`, optional `source` | The seed variable could not be parsed. |
 | `bridge_seed_ignored` | `reason` | `NETHACK_SEED` was set outside a fixture build. |
 | `shim_init_nhwindows` | — | Window system init. |
@@ -228,7 +257,7 @@ When `bridge_exit` appears:
 Startup order (captured):
 
 1. `bridge_start`
-2. `bridge_seed` ×2
+2. `bridge_seed` (twice in this capture)
 3. `shim_init_nhwindows`
 4. `create_nhwindow` → window 1 (message)
 5. `shim_status_init`
@@ -568,7 +597,10 @@ Trapped, Unconscious, Wounded legs, Holding.
 
 ### 3.7 Prompts
 
-**`shim_yn_function`.** A single-key question.
+**`shim_yn_function`.** A single-key question. A box's force-lock
+question can carry `forceMethod` (`pry` or `bash`) from the wielded
+weapon. This is omitted during hallucination. It gives no information
+about the contents, the chance of success or the outcome.
 
 ```json
 {"type":"shim-event","name":"shim_yn_function","fmt":"css0","query":"What do you want to drop? [abcd or ?*]","choices":"","requestId":"shim-prompt-r6","transactionId":"shim-command-4-100","lifecycleRevision":6,"lifecycle":"opened","requestSource":{"layer":"shim-bridge"},"owner":{"kind":"action"},"promptId":"shim-prompt-r6","promptPurpose":"prompt.question"}
@@ -810,13 +842,20 @@ values in `expectedRevision` (§4.5).
 | `itemflags` | Always 0. |
 | `semanticKind` | `"object"`. |
 | `semanticKnown`, `semanticName`, `semanticAppearance` | As in §3.3. |
-| `actionAffordances` | Object tokens: `quiver`, `fire`, `throw`, `swap`, `wield`, `wielded`, `takeOff`, `remove`, `wear`, `wear.helmet`, `wear.gloves`, `wear.shirt`, `wear.cloak`, `wear.boots`, `wear.shield`, `wear.body`, `putOn`, `putOn.ring`, `putOn.amulet`, `putOn.eyes`, `hold`, `eat`, `quaff`, `read`, `study`, `zap`, `apply`, `engrave`, `rub`, `container`, `loot`, `pay`, `shop.unpaid`, `shop.unpaid.owner.<m_id>`, `drop`, `name`, `inspect`. An unidentified gray stone always gets `["hold","quiver","engrave","rub","throw","drop","name","inspect"]`. |
+| `actionAffordances` | Object tokens: `quiver`, `fire`, `throw`, `swap`, `wield`, `wielded`, `tryTwoWeapons`, `usingTwoWeapons`, `takeOff`, `remove`, `wear`, `wear.helmet`, `wear.gloves`, `wear.shirt`, `wear.cloak`, `wear.boots`, `wear.shield`, `wear.body`, `putOn`, `putOn.ring`, `putOn.amulet`, `putOn.eyes`, `hold`, `eat`, `quaff`, `read`, `study`, `zap`, `apply`, `engrave`, `rub`, `container`, `loot`, `pay`, `shop.unpaid`, `shop.unpaid.owner.<m_id>`, `drop`, `name`, `inspect`. An unidentified gray stone always gets `["hold","quiver","engrave","rub","throw","drop","name","inspect"]`. |
 | `publicClass` | `weapon`, `armor`, `food`, `potion`, `scroll`, `spellbook`, `wand`, `ring`, `amulet`, `tool`, `gem`, `coin`, `other`. |
 | `filterGroups` | Subset of `equipped`, `weapons`, `armor`, `consumables`, `magic`. |
 | `equipmentSlots` | Slots the item *could* use: `mainHand`, `offHand`, `quiver`, `armor.helm`, `armor.gloves`, `armor.shirt`, `armor.cloak`, `armor.boots`, `armor.shield`, `armor.body`, `ring.left`, `ring.right`, `amulet`, `eyes`. |
 | `knownFields` | Only facts the hero knows: `beatitude` (`blessed`/`uncursed`/`cursed`, once BUC is known), `enchantment` (weapons, armor, rings and weptools, once known), `charges` (wands and charged tools, once known), `erosion`, `corrosion`, `poisoned:true`. |
 | `ownership` | `{"state":"owned"}` or `{"state":"unpaid"}`. |
 | `known`, `calledName`, `individualName` | `known` is `{"naming":true}`, sent when the item type has a `#call` name or the object has its own name. `calledName` is the type's `#call` name; `individualName` is the object's own name. |
+
+With extended events, the main and alternate weapons carry
+`tryTwoWeapons` when the current form, shield slot and visible weapon
+types allow an attempt. Only the real `X` command tests curses, artifacts
+or slippery hands. Both items carry `usingTwoWeapons` while that mode is
+active. This also lets the client distinguish a drawn second blade from a
+spare with the same worn mask.
 
 **`wornMask` bits.** This is the equipment snapshot; there is no separate
 equipment event. Electron derives slots from it
@@ -844,7 +883,11 @@ equipment event. Electron derives slots from it
 - **Contents.** Every **seen** (`dknown`) object at x,y, top to bottom. Item
   fields are the inventory ones (§3.10), with `displayName` instead of
   `text`, plus `objectClass` (the class symbol as a string). There is no
-  selector. Containers are named by base type (`"a chest"`).
+  selector. Containers are named by base type (`"a chest"`). In extended
+  mode the name includes `trapped` or `locked` only for states the hero
+  knows about, as in `"a locked chest"`. The adjectives are omitted during
+  hallucination. A change in these visible labels refreshes the pile on
+  the hero’s square even if the objects and quantities stay the same.
 - **When it is emitted:**
   - Right after any `shim_print_glyph` of a cell that has seen objects, or
     that had a pile in the last snapshot (in that case `items:[]` means the
@@ -1687,7 +1730,11 @@ Saving (`S` / `#save`) works through the normal prompts.
     key queue.**
 19. **The standalone bridge rarely emits `bridge_exit`.** Watch for process
     exit.
-20. **`bridge_seed` is emitted twice.**
+20. **A system seed is specific to one request.** A startup can draw several
+    different values. The last one alone cannot reproduce the level. For a new
+    adventure, Godot supplies a random unsigned 64-bit chosen seed if the
+    player left the field blank. It keeps the decimal response as text for
+    **Copy seed**. A restore uses the saved game and hides that shortcut.
 
 ---
 
@@ -1740,8 +1787,10 @@ unchanged. The Godot front end always sets it.
 
 ### 9.1 `bridge_vision`
 
-Sent before `nh_poskey` and `nhgetch` waits, only while the game loop is
-running, and only when the vision grid or depth changed.
+Sent before `nh_poskey` and `nhgetch` waits while the game loop runs. A
+change to the grid, location, blindness or room sends an update. Clearing
+the map invalidates the previous snapshot, so a redraw on the same level
+also sends the grid, even when the hero can see exactly the same cells.
 
 ```json
 {"type":"shim-event","name":"bridge_vision","width":80,"height":21,"depth":2,"dnum":0,"dlevel":2,"blind":false,"cells":"0000…(1680 digits)…","dungeon":"The Dungeons of Doom","level":"oracle","wizardTower":false,"room":""}
@@ -1827,7 +1876,7 @@ These change what the bridge does, not only what it sends, and only with
 
 - **Hero-pile resend.** At every `shim_get_nh_event` and at the
   command-level `nh_poskey`, the bridge compares a signature of the hero's
-  square (object ids and quantities) with the last one sent. When it
+  square (object ids, quantities and known box labels) with the last one sent. When it
   differs it sends a fresh `shim_ground_pile_snapshot` for that square,
   with `items:[]` when the pile is gone. A front end can therefore rely on
   the hero's pile being current at each command prompt, which the §3.11

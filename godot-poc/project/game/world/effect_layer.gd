@@ -82,12 +82,20 @@ func _draw() -> void:
 		if state and not state.map.is_explored(pos):
 			continue
 		var center := Vector2(pos * TILE) + Vector2(16, 16)
-		var pulse := 0.5 + 0.5 * sin(_time * 2.0 + pos.x * 0.7 + pos.y)
+		var pulse := 0.5 + 0.5 * sin(_time * 2.0 + pos.x * 0.7 + pos.y) if Motion.enabled() else 0.5
 		match str(glow.kind):
 			"wall":
-				var warmth := pulse if Motion.enabled() else 0.5
+				var warmth := pulse
 				_glow(center, 23.0, Color(1.0, 0.48, 0.10, 0.50 + warmth * 0.08))
 				_glow(center + Vector2(0, 13), 63.0, Color(1.0, 0.50, 0.13, 0.26 + warmth * 0.06))
+				# Very small embers, rising from the sconces only.
+				if Motion.enabled():
+					for i in 3:
+						var phase := fposmod(_time * 0.57 + pos.x * 0.32 + i * 0.37, 1.0)
+						var spark := Vector2(sin(phase * TAU + float(i)) * 4.0, -6 - 18 * phase)
+						draw_rect(Rect2(center + spark.round(), Vector2.ONE), Color(1.0, 0.67, 0.18, 0.84 * (1.0 - phase)))
+			"descent":
+				_glow(center, 30.0 + pulse * 3.0, Color(0.26, 0.89, 1.0, 0.20 + pulse * 0.08))
 			"stairs":
 				_glow(center, 26.0 + pulse * 4.0, Color(1.0, 0.85, 0.5, 0.20 + pulse * 0.08))
 			"fountain":
@@ -157,8 +165,28 @@ func puff(cell: Vector2i, texture: Texture2D) -> void:
 		tween.chain().tween_callback(dust.queue_free)
 
 
+## Successive melee rolls replace one another. A miss from the last turn
+## must never float above a hit or a dying creature.
+func strike(cell: Vector2i, hit: bool, fatal := false) -> void:
+	for previous in get_children():
+		if previous.get_meta("strike_at", Vector2i(-1, -1)) == cell:
+			previous.hide()
+			previous.queue_free()
+	if hit:
+		_burst(cell, UiTheme.GOLD, 7)
+	if not fatal:
+		var result := float_text(cell, "Hit" if hit else "Miss", UiTheme.GOLD if hit else UiTheme.INK, 14)
+		result.set_meta("strike_at", cell)
+		# Keep "Hit" over the foe separate from a simultaneous +/- HP
+		# over the hero. On a shared row the two can read as one phrase.
+		if state != null and cell.y == state.map.hero.y:
+			result.position.x += signi(cell.x - state.map.hero.x) * 6
+			if result.position.y < cell.y * TILE:
+				result.position.y -= 14
+
+
 ## Floating text rising from a cell (damage, healing, status).
-func float_text(cell: Vector2i, text: String, color: Color, size := 15) -> void:
+func float_text(cell: Vector2i, text: String, color: Color, size := 15, icon: Texture2D = null) -> Node2D:
 	var label := Label.new()
 	label.text = text
 	label.add_theme_font_override("font", UiTheme.bold_font())
@@ -169,18 +197,82 @@ func float_text(cell: Vector2i, text: String, color: Color, size := 15) -> void:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.size = Vector2(160, 44)
 	label.pivot_offset = Vector2(80, 22)
-	label.position = Vector2(cell * TILE) + Vector2(16 - 80, -24)
+	# Independent rises can start on the same square in the same turn
+	# (a bite followed by regeneration). Stack older numbers above this
+	# one, leaving each animation on its own local track.
+	var origin := Vector2(cell * TILE) + Vector2(16, -2)
+	# Keep the readout at the subject's feet if it would rise through
+	# a second creature, including the hero standing above a target.
+	var crowded := state != null and (cell + Vector2i.UP == state.map.hero or str(state.map.cell(cell + Vector2i.UP).get("actorId", "")) != "")
+	var point_to_hero := false
+	if icon and not crowded:
+		origin.y -= 10
+	if crowded:
+		origin.y += 34
+		var below := cell + Vector2i.DOWN
+		if cell != state.map.hero and below != state.map.hero and MapModel.in_bounds(below) and str(state.map.cell(below).get("actorId", "")) == "":
+			# Keep the whole word clear of the sprite when tucked below it.
+			origin.y += 14
+		if cell == state.map.hero:
+			# A number between two creatures can describe either one.
+			# Point in from a clear corner when there is no room above.
+			for side in [1, -1]:
+				var corner := cell + Vector2i(side, -1)
+				if MapModel.in_bounds(corner) and str(state.map.cell(corner).get("actorId", "")) == "":
+					origin = ActorLayer.cell_center(corner) + Vector2(side * 8, -2)
+					point_to_hero = true
+					break
+	for other in get_children():
+		if not other.is_queued_for_deletion() and other.has_meta("number_at") and other.get_meta("number_at") == cell:
+			other.position.y -= 24.0
+			if other.position.y < origin.y - 96.0:
+				other.queue_free()
+	var column := Node2D.new()
+	column.z_index = 6 # Text above the small stair or object badge.
+	column.set_meta("number_at", cell)
+	column.position = origin
+	add_child(column)
+	label.position = -label.pivot_offset
 	label.scale = Vector2(0.2, 0.2)
-	add_child(label)
-	var tween := label.create_tween()
+	column.add_child(label)
+	if icon:
+		# Center the icon and the number as a pair, with one shared rise.
+		var image := Sprite2D.new()
+		image.texture = icon
+		image.texture_filter = TEXTURE_FILTER_NEAREST
+		image.scale = Vector2(32, 32) / icon.get_size()
+		var width := UiTheme.bold_font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size * 2).x
+		label.position.x += 18
+		image.position = label.pivot_offset - Vector2(width * 0.5 + 20, 3)
+		label.add_child(image)
+	if point_to_hero:
+		column.draw.connect(_draw_pointer.bind(column, cell, color))
+	var tween := column.create_tween()
 	if not Motion.enabled():
 		# Reduced motion: the number appears in place, holds, then goes.
 		label.scale = Vector2.ONE * 0.5
 		tween.tween_interval(1.1)
-		tween.tween_callback(label.queue_free)
-		return
+		tween.tween_callback(column.queue_free)
+		return column
 	tween.set_parallel()
 	tween.tween_property(label, "scale", Vector2.ONE * 0.5, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tween.tween_property(label, "position:y", label.position.y - 30, 1.1).set_ease(Tween.EASE_OUT)
-	tween.tween_property(label, "modulate:a", 0.0, 0.45).set_delay(0.75)
-	tween.chain().tween_callback(label.queue_free)
+	tween.tween_property(label, "position:y", label.position.y - (3 if crowded else 30), 1.1).set_ease(Tween.EASE_OUT)
+	# Stay legible over lit stone, then fade quickly. Keep the same
+	# lifetime so a label never lingers into the next exchange.
+	tween.tween_property(label, "modulate:a", 0.0, 0.3).set_delay(0.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.chain().tween_callback(column.queue_free)
+	return column
+
+
+func _draw_pointer(column: Node2D, cell: Vector2i, color: Color) -> void:
+	var to_hero := ActorLayer.cell_center(cell) - column.position
+	var dir := to_hero.normalized()
+	var tip := to_hero - dir * 12
+	var base := tip - dir * 6
+	var side := dir.orthogonal() * 3
+	var shadow := Color("100e13")
+	column.draw_line(dir * 12, base, shadow, 3.5, true)
+	column.draw_line(dir * 12, base, color, 1.5, true)
+	var arrow := PackedVector2Array([base + side, tip, base - side, base + side])
+	column.draw_polyline(arrow, shadow, 2, true)
+	column.draw_colored_polygon(arrow, color)

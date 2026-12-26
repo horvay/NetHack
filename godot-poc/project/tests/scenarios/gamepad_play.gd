@@ -24,7 +24,7 @@ func run() -> void:
 	note("stick walk %s -> %s" % [start, game.state.map.hero])
 	expect(game.state.map.hero != start, "the left stick walks the hero")
 	var bag: Button = game.hud.action_bar._buttons["inventory"]
-	expect(bag.text.ends_with("X") and game.hud.action_bar._buttons["menu"].text.ends_with("Start"), "the action bar shows pad buttons once the pad is used (%s)" % bag.text)
+	expect(bag.text == "Inventory" and game.hud.action_bar.keycaps.inventory.visible and game.hud.action_bar.keycaps.inventory.text == "X" and game.hud.action_bar.keycaps.menu.visible and game.hud.action_bar.keycaps.menu.text == "Start", "the action bar shows pad buttons once the pad is used (%s)" % bag.text)
 
 	var before_pause := events.size()
 	await _button(JOY_BUTTON_START)
@@ -53,11 +53,15 @@ func run() -> void:
 	await _button(JOY_BUTTON_B)
 	await get_tree().create_timer(0.2).timeout
 
-	# Walk back onto the up stairs, then A takes them (NetHack asks first).
+	# Walk back onto the up stairs. Leave is never the default.
 	if game.state.map.hero != start:
 		mark()
 		game.session.send_map_click(start, 1)
 		await wait_for_command_prompt()
+	await get_tree().create_timer(0.25).timeout
+	var bar := game.hud.action_bar
+	expect(bar.keycaps.search.visible and bar.keycaps.search.text == "A", "A is on Search while on the exit")
+	var turn := game.state.status.turn()
 	_cursor_before_a = events.size()
 	# On dungeon level 1 the up stairs lead out of the dungeon: A must never
 	# take them by default; it searches instead.
@@ -67,15 +71,16 @@ func run() -> void:
 	var asked := events.slice(_cursor_before_a).any(func(e: Dictionary) -> bool: return e.get("name") == "shim_yn_function")
 	expect(not asked, "A on the level-1 stairs does not offer to leave the dungeon")
 	expect(game.state.map.depth == 1, "still in the dungeon")
+	expect(game.state.status.turn() == turn + 1 and game.state.map.hero == start, "A searched in place")
 	await screenshot("pad-safe-stairs")
 
 	# The run-ending action is kept off the main bar. Open the full menu,
 	# then use B to back out of the confirmation without sending anything.
-	var bar := game.hud.action_bar
 	expect(not bar._context_box.get_children().any(func(c: Node) -> bool: return c is Button and c.text.contains("Leave the dungeon")), "the dock keeps the exit off the main path")
-	await click_control(bar.here)
+	expect(bar.here.text.contains("L3"), "My tile shows the stick button")
+	await press_pad(JOY_BUTTON_LEFT_STICK)
 	var menu := game.dialogs.active as ContextMenu
-	if not expect(menu != null, "Here opens actions on this square"):
+	if not expect(menu != null, "L3 opens actions on this square"):
 		return
 	await screenshot("stairs-menu")
 	expect(not menu._buttons[0].text.contains("Leave the dungeon"), "the exit is never the default")
@@ -84,10 +89,18 @@ func run() -> void:
 		if child.text.contains("Leave the dungeon"):
 			leave = child
 	if expect(leave != null, "the stairs offer Leave the dungeon"):
-		await click_control(leave)
-		await get_tree().create_timer(0.2).timeout
+		for i in menu._buttons.size():
+			if leave.has_focus():
+				break
+			await press_pad(JOY_BUTTON_DPAD_DOWN, 0.1)
+		if not expect(leave.has_focus(), "D-pad can reach Leave"):
+			return
+		await press_pad(JOY_BUTTON_A)
 		var confirm := game.dialogs.blocking_modal()
-		expect(confirm is ConfirmDialog, "leaving asks for confirmation")
+		if not expect(confirm is ConfirmDialog, "leaving asks for confirmation"):
+			return
+		var cancel := get_viewport().gui_get_focus_owner() as Button
+		expect(cancel != null and cancel.text == "Cancel  B", "the focused safe answer says B")
 		await screenshot("pad-confirm-leave")
 		var since := events.size()
 		await _button(JOY_BUTTON_B)
@@ -113,15 +126,16 @@ func run() -> void:
 		expect(chip != null, "engraving suggests Elbereth")
 		await screenshot("pad-keyboard", 0.2)
 		if chip:
-			chip.grab_focus()
+			await _button(JOY_BUTTON_DPAD_UP)
+			expect(chip.has_focus(), "Up from the keyboard reaches the suggested word")
 			await _button(JOY_BUTTON_A)
 		expect(line.field.text == "Elbereth", "A on the suggestion fills it in (%s)" % line.field.text)
 		var ok: Button = null
 		for node in line.footer.get_children():
 			if node is Button and (node as Button).text.begins_with("OK"):
 				ok = node
-		ok.grab_focus()
-		await _button(JOY_BUTTON_A)
+		expect(ok != null and ok.text.ends_with(" Start"), "the keyboard has a separate button for submitting")
+		await _button(JOY_BUTTON_START)
 		await wait_for_command_prompt()
 		expect(game.state.messages.entries.any(func(e: Dictionary) -> bool: return str(e.text).to_lower().contains("write in the dust")), "the hero wrote in the dust")
 		# Again from the keyboard: Enter at "add to the current engraving?"
@@ -148,7 +162,7 @@ func run() -> void:
 		expect(not said.any(func(t: String) -> bool: return t.contains("wipe out")), "and wiped nothing out")
 	# Back on the keyboard: the bar shows the keys again.
 	await press(KEY_SHIFT, 0, true)
-	expect(game.hud.action_bar._buttons["inventory"].text.ends_with("i"), "a key press brings the keyboard hints back (%s)" % game.hud.action_bar._buttons["inventory"].text)
+	expect(game.hud.action_bar.keycaps.inventory.visible and game.hud.action_bar.keycaps.inventory.text == "i", "a key press brings the keyboard hints back (%s)" % game.hud.action_bar._buttons["inventory"].text)
 
 
 var _cursor_before_a := 0

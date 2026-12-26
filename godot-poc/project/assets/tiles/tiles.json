@@ -4252,6 +4252,12 @@
    "workflow": "asset-generation/workflows/krea2_basic_rem-background.json",
    "workflowLabel": "transparent-rmbg-coherent-restart"
   },
+  "lamp-lit": {
+   "category": "objects-inventory",
+   "name": "Lit lamp",
+   "workflow": "asset-generation/workflows/krea2_basic_rem-background.json",
+   "workflowLabel": "transparent-rmbg-coherent-restart"
+  },
   "lance": {
    "category": "full-source-objects",
    "name": "lance",

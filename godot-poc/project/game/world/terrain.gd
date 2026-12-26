@@ -23,7 +23,12 @@ const FEATURE_ASSETS := {
 	35: "throne", 36: "sink", 37: "fountain", 13: "open-vertical-door", 14: "open-horizontal-door",
 	15: "closed-door", 16: "closed-door", 17: "iron-bars", 18: "tree", 21: "engraving", 24: "engraving",
 }
+const DESCENTS := [26, 28, 30, 32]
+## A known shaft offers the same native > as stairs, with a fall risk.
+const SHAFTS := {61: "hole", 62: "trap door"}
 const STAIRS := [25, 26, 27, 28, 29, 30, 31, 32]
+## The floor traps which #untrap can disarm or remove (src/trap.c).
+const DISARMABLE := [49, 50, 52, 53, 54, 66]
 const WALKABLE := [Kind.FLOOR, Kind.CORRIDOR, Kind.DOORWAY, Kind.DOOR_OPEN, Kind.FEATURE, Kind.ICE, Kind.DRAWBRIDGE, Kind.WATER, Kind.LAVA, Kind.AIR, Kind.CLOUD]
 
 const NAME_KINDS := {
@@ -92,6 +97,12 @@ static func _kind_from_background(cell: Dictionary, fallback: int) -> int:
 static func _background_cmap(cell: Dictionary) -> int:
 	var name := str(cell.get("backgroundSemanticName", "")).to_lower()
 	return NAME_FEATURES.get(name, -1)
+
+
+## Only public floor glyphs. Portals, the vibrating square and
+## temporary trap-detection symbols for doors or chests are different.
+static func is_hazard(cmap: int) -> bool:
+	return cmap >= 49 and cmap <= 70 and cmap != 65
 
 
 static func is_walkable(kind: int) -> bool:

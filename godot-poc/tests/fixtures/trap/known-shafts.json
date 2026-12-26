@@ -1,0 +1,51 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "trap/known-shafts",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": {
+    "placement": "current"
+  },
+  "level": {
+    "safeAreaAroundHero": 4,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "terrain": [
+      {
+        "at": "hero",
+        "type": "trap-hole"
+      },
+      {
+        "at": "east",
+        "type": "trap-door"
+      },
+      {
+        "at": "west",
+        "type": "trap-pit"
+      }
+    ],
+    "map": {
+      "topLeft": {
+        "dx": -4,
+        "dy": -2
+      },
+      "rows": [
+        "---------",
+        "|.......|",
+        "|.<.....|",
+        "|.......|",
+        "---------"
+      ]
+    }
+  },
+  "ground": [],
+  "monsters": [],
+  "inventory": [],
+  "expectedPublicFacts": {
+    "mapAffordances": [
+      "hole",
+      "trap door east",
+      "pit west"
+    ]
+  }
+}

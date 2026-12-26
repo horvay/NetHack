@@ -1,0 +1,24 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "monster/newt-and-kitten",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 4,
+    "lit": true,
+    "suppressAdjacentMonsters": true,
+    "pet": "none",
+    "map": {
+      "topLeft": { "dx": -3, "dy": -2 },
+      "rows": ["-------", "|.....|", "|..<..|", "|....>|", "-------"]
+    },
+    "terrain": []
+  },
+  "ground": [],
+  "monsters": [
+    { "typeId": "NEWT", "at": { "dx": -1, "dy": 0 }, "attitude": "hostile", "asleep": true, "hp": 1, "maxHp": 1 },
+    { "typeId": "KITTEN", "at": { "dx": 0, "dy": -1 }, "attitude": "tame", "asleep": false }
+  ],
+  "inventory": [],
+  "expectedPublicFacts": { "mapAffordances": ["hostile newt west", "pet kitten north"] }
+}

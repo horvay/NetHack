@@ -127,14 +127,17 @@ func _build_menu() -> void:
 	if not _checkpoints.is_empty():
 		var newest: Dictionary = _checkpoints[0]
 		var hero := str(newest.get("name", ""))
-		_add_button("Recover " + (hero if hero != "" else "crashed game"), "", "brass-lantern", func() -> void: _recover(newest), _saves.is_empty())
+		_add_button("Recover " + (hero if hero != "" else "crashed game"), SaveCatalog.when(int(newest.modified)), "brass-lantern", func() -> void: _recover(newest), _saves.is_empty())
 		if _saves.is_empty() and not (newest.get("character", {}) as Dictionary).is_empty():
 			_showcase.show_character(newest.character)
 			_showcase.show()
 		_add_button("Crashed runs", "Recover or discard", "skeleton-key", _show_checkpoints)
 	var fresh := _saves.is_empty() and _checkpoints.is_empty()
 	_backdrop.show_citadel(not _showcase.visible)
-	_add_button("New adventure", "Choose your hero", "stairs-down-action-icon" if fresh else "open-door-action-icon", app.show_character_creation, fresh)
+	var choose := _add_button("New adventure", "Choose your hero", "stairs-down-action-icon" if fresh else "open-door-action-icon", app.show_character_creation, fresh)
+	# On X11 the first click can focus the window between down and up.
+	# This only opens the chooser, so accept the press immediately.
+	choose.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	if fresh:
 		var icon := TileResolver.shared().player_avatar_id(CharacterCreation.DEFAULTS)
 		_add_button("Quick start", "Human Valkyrie", icon, _quick_start)
@@ -168,7 +171,7 @@ func _add_link(text: String, callback: Callable) -> void:
 	_links.add_child(button)
 
 
-func _add_button(text: String, detail: String, art: String, callback: Callable, primary := false) -> void:
+func _add_button(text: String, detail: String, art: String, callback: Callable, primary := false) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -178,6 +181,7 @@ func _add_button(text: String, detail: String, art: String, callback: Callable, 
 	if primary:
 		_primary = button
 	button.clip_text = true
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	button.tooltip_text = text + "  ·  " + detail if detail != "" else text
 	for state in ["normal", "hover", "pressed"]:
 		var fill := Color("49341cfa") if primary else Color("0d1a22de")
@@ -187,11 +191,15 @@ func _add_button(text: String, detail: String, art: String, callback: Callable, 
 			trim = UiTheme.GOLD.lightened(0.35)
 		var style := UiTheme.button_style(fill, trim, 5)
 		style.content_margin_left = 20
+		if detail != "":
+			# Long hero names must leave room for the timestamp on the right.
+			style.content_margin_right = minf(196, 34 + UiTheme.body_font().get_string_size(detail, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x)
 		button.add_theme_stylebox_override(state, style)
 	button.add_theme_color_override("font_color", UiTheme.GOLD.lightened(0.26) if primary else UiTheme.INK)
 	if detail != "":
 		var caption := UiTheme.caption(detail, Color("ffe1a5") if primary else UiTheme.INK_DIM, 17)
 		caption.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+		caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		caption.anchor_left = 0.56
 		caption.offset_right = -20
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -199,6 +207,7 @@ func _add_button(text: String, detail: String, art: String, callback: Callable, 
 		button.add_child(caption)
 	button.pressed.connect(callback)
 	menu.add_child(button)
+	return button
 
 
 func _recover(checkpoint: Dictionary, overwrite_ok := false) -> void:
@@ -270,8 +279,7 @@ func _show_checkpoints() -> void:
 		row.custom_minimum_size.y = 60
 		list.add_child(row)
 	card.add_footer_button("Close  Esc", card.close, true)
-	root.add_child(card)
-	GamepadRouter.focus_dialog.call_deferred(card)
+	_show_card(card)
 
 
 func _show_saves() -> void:
@@ -280,15 +288,29 @@ func _show_saves() -> void:
 	picker.on_deleted = func() -> void:
 		_saves = app.session.catalog().saves()
 		_build_menu()
-	root.add_child(picker)
-	GamepadRouter.focus_dialog.call_deferred(picker)
+	_show_card(picker)
 
 
 func _open_overlay(kind: Script) -> void:
-	var overlay: Control = kind.new()
+	var overlay: ModalCard = kind.new()
 	overlay.setup(null)
-	root.add_child(overlay)
-	GamepadRouter.focus_dialog.call_deferred(overlay)
+	_show_card(overlay)
+
+
+# The title has no in-game dialog host. Keep the controller inside the
+# open card, then put focus back on the link that brought the player here.
+func _show_card(card: ModalCard) -> void:
+	var previous := get_viewport().gui_get_focus_owner()
+	var mode := menu.focus_behavior_recursive
+	menu.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	card.closed.connect(func() -> void:
+		menu.focus_behavior_recursive = mode
+		if is_instance_valid(previous) and menu.is_ancestor_of(previous) and previous.is_visible_in_tree():
+			previous.grab_focus()
+		elif is_instance_valid(_primary):
+			_primary.grab_focus())
+	root.add_child(card)
+	GamepadRouter.focus_dialog.call_deferred(card)
 
 
 func _input(event: InputEvent) -> void:

@@ -6,11 +6,11 @@ func _initialize() -> void:
 	var failed := 0
 	var checked := 0
 	for path in _scripts("res://"):
-		var script := GDScript.new()
-		script.source_code = FileAccess.get_file_as_string(path)
-		script.resource_path = path
+		# Another script may already have loaded this dependency. Let
+		# Godot resolve the source path without replacing the cached copy.
+		var script := ResourceLoader.load(path, "GDScript", ResourceLoader.CACHE_MODE_IGNORE) as GDScript
 		checked += 1
-		if script.reload() != OK:
+		if script == null or not script.can_instantiate():
 			print("BROKEN ", path)
 			failed += 1
 	# The engine extension must load, or every scenario just times out.
