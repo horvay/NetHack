@@ -82,12 +82,17 @@ func run() -> void:
 			await get_tree().process_frame
 	var landings := game.world.terrain.held_back.keys()
 	if expect(airborne, "the projectile uses the quiver icon"):
-		await screenshot("one-bolt", 0.0)
 		for cell: Vector2i in landings:
 			expect(not game.hud.minimap._contacts.has(cell), "no loot dot for a bolt still in flight")
+		await screenshot("one-bolt", 0.0)
 	await wait_for_command_prompt()
 	expect(ItemText.equipped(state, 0x200).get("quantity") == 11 and state.status.turn() == turn + 1, "one bolt in one turn")
-	await screenshot("eleven-left")
-	expect(not landings.is_empty(), "the shot reaches an empty floor tile")
+	# A new command can be ready while the shot is still playing.
+	# Check the first frame after landing, before another minimap tick.
+	deadline = Time.get_ticks_msec() + 3500
+	while not game.world.terrain.held_back.is_empty() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	expect(not landings.is_empty() and game.world.terrain.held_back.is_empty(), "the shot reaches an empty floor tile")
 	for cell: Vector2i in landings:
 		expect(game.hud.minimap._contacts.get(cell) == "item", "the dot appears when the bolt lands")
+	await screenshot("eleven-left", 0.0)

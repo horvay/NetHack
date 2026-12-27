@@ -146,15 +146,15 @@ func setup(game_screen: GameScreen) -> void:
 	_texture = ImageTexture.create_from_image(_image)
 	screen.state.map_changed.connect(func() -> void: _dirty = true)
 	screen.state.status_changed.connect(func() -> void: _dirty = true)
-	screen.world.landings_changed.connect(func() -> void: _dirty = true)
+	# A projectile can land after this frame's _process. Refresh now so
+	# the floor sprite and its item dot appear on the same frame.
+	screen.world.landings_changed.connect(_rebuild)
 
 
 func _process(delta: float) -> void:
 	_pulse += delta
 	if _dirty:
-		_dirty = false
 		_rebuild()
-		_canvas.queue_redraw()
 	_hero_dot.queue_redraw()
 
 
@@ -224,6 +224,8 @@ func _show_other_routes() -> bool:
 
 
 func _rebuild() -> void:
+	_dirty = false
+	_canvas.queue_redraw()
 	var state := screen.state
 	_caption()
 	_image.fill(Color(0, 0, 0, 0))
