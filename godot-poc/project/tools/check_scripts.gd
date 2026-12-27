@@ -1,15 +1,15 @@
 extends SceneTree
-## Recompiles every GDScript in the project from source and reports errors.
+## Checks every GDScript in a fresh Godot process and reports errors.
 ## godot --headless --path project -s res://tools/check_scripts.gd
 
 func _initialize() -> void:
 	var failed := 0
-	var checked := 0
+	# The runner starts a new process after import. Share dependencies
+	# within this pass and keep them alive until all callers are checked.
+	var scripts: Array[GDScript] = []
 	for path in _scripts("res://"):
-		# Another script may already have loaded this dependency. Let
-		# Godot resolve the source path without replacing the cached copy.
-		var script := ResourceLoader.load(path, "GDScript", ResourceLoader.CACHE_MODE_IGNORE) as GDScript
-		checked += 1
+		var script := ResourceLoader.load(path, "GDScript") as GDScript
+		scripts.append(script)
 		if script == null or not script.can_instantiate():
 			print("BROKEN ", path)
 			failed += 1
@@ -17,7 +17,7 @@ func _initialize() -> void:
 	if not ClassDB.class_exists("NetHackCore"):
 		print("BROKEN extension: NetHackCore did not load (see the errors above)")
 		failed += 1
-	print("checked %d scripts, %d broken" % [checked, failed])
+	print("checked %d scripts, %d broken" % [scripts.size(), failed])
 	quit(1 if failed > 0 else 0)
 
 
