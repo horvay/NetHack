@@ -17,6 +17,7 @@ func run() -> void:
 	if not expect(wait != null and wait.text.contains("Wait for kitten") and wait.icon != null, "a nearby action shows the pet"):
 		return
 	expect(CommandCatalog.search("pet").any(func(c: Dictionary) -> bool: return c.id == "name"), "pet finds the naming command")
+	expect("alone" in _action("stairs").text and "stay behind" in _action("stairs").tooltip_text, "the stair button warns about leaving the kitten")
 	await screenshot("downstairs")
 	var stairs := _action("stairs").get_global_rect().get_center()
 	await press_pad(JOY_BUTTON_B)
@@ -65,6 +66,8 @@ func run() -> void:
 	await get_tree().create_timer(0.35).timeout
 	expect(game.hud.inspector.title.text == "Miso (kitten)", "hover shows the chosen name and species")
 	expect(_action("wait-pet") != null and _action("wait-pet").text.contains("Wait for Miso"), "the stairs action names Miso too")
+	var path := state.wayfinding.path_to(state.wayfinding.beside(pos))
+	expect(not path.is_empty() and "Walk alongside" in game.hud.inspector._intent.text and game.hud.inspector._route == path, "aim for the floor beside the kitten")
 	await screenshot("miso")
 	await click_cell(pos, MOUSE_BUTTON_RIGHT)
 	var rename := _naming_button()
@@ -84,6 +87,7 @@ func run() -> void:
 	if not expect(ways.pets.size() == 1 and (ways.pets[0] - home).length_squared() <= 2 and _action("wait-pet") == null, "the action disappears once Miso is alongside"):
 		return
 	await settle_camera()
+	expect("alone" not in _action("stairs").text, "the warning clears when Miso is close enough")
 	await screenshot("together")
 	expect(_action("stairs").get_global_rect().get_center().is_equal_approx(stairs),
 			"the stairs stay under the pointer when Miso catches up")

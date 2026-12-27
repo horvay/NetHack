@@ -1,0 +1,20 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "equipment/gear-values",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": { "safeAreaAroundHero": 5, "lit": true, "suppressAdjacentMonsters": true, "pet": "none" },
+  "ground": [],
+  "monsters": [],
+  "inventory": [
+    { "typeId": "LONG_SWORD", "identityKnown": true, "enchantment": 1, "equipped": "wielded" },
+    { "typeId": "ORCISH_SPEAR", "identityKnown": true },
+    { "typeId": "TWO_HANDED_SWORD", "identityKnown": true },
+    { "typeId": "SPLINT_MAIL", "identityKnown": true, "beatitudeKnown": true, "enchantment": 0, "equipped": "worn" },
+    { "typeId": "LEATHER_ARMOR", "identityKnown": true, "enchantment": 2 },
+    { "typeId": "SPEED_BOOTS", "identityKnown": false },
+    { "typeId": "ORCISH_CLOAK", "identityKnown": true, "enchantment": 0, "equipped": "worn" },
+    { "typeId": "CORPSE", "corpseMonsterTypeId": "NEWT" }
+  ],
+  "expectedPublicFacts": { "inventoryRows": ["long sword", "orcish spear", "two-handed sword", "splint mail", "leather armor", "boots", "orcish cloak", "newt corpse"] }
+}

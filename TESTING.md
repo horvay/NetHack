@@ -14,6 +14,10 @@ Scenarios live in `godot-poc/project/tests/scenarios/`, one file each. Each run 
 
 Fixture scenarios (`godot-poc/tests/fixtures/<id>.json`) set up hard-to-reach game states on the fixture core. A scenario loads one with `start_fixture(character, id)`; the id is the file's path under `tests/fixtures/` without `.json`.
 
+Two release-core scenarios, `natural_exit` and `trap_redraw`, replay the same pick-axe journey. The engine uses real-world moon phases to adjust luck, which changes the sequence of rolls even with a fixed seed. The Linux runner builds a small test clock from [seed_clock.c](godot-poc/tests/seed_clock.c) in each of those sandboxes and runs the game at noon UTC on December 26, 2026. Other sessions use their normal clock.
+
+The inventory comparison table reads the object definitions and base damage rolls from this checkout. Run `python3 godot-poc/tools/sync_gear.py --check` after editing the engine’s gear tables or damage calculation. Regenerate with the same command without `--check`.
+
 ## Screenshot QA
 
 A UI test passes only after someone opens and inspects every screenshot it captured. Assertions alone never pass a UI test, and neither does a `PASS` line.

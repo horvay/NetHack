@@ -39,6 +39,9 @@ func run() -> void:
 	await settle_camera()
 	await hover_cell(rock)
 	await screenshot("blocked")
+	var half := game.world.camera.zoom * WorldView.TILE * 0.5
+	var beyond := Rect2(game.world.screen_of_cell(rock + Vector2i.RIGHT) - half, 2 * half)
+	expect(not game.hud.inspector.get_global_rect().intersects(beyond), "keep the full square beyond the blocked rock visible")
 	if not expect(state.map.hero == hero and state.blocked_boulder == rock and CellActions.click_intent(state, rock).id == "boulder-options", "only the failed push offers alternatives"):
 		return
 	var dock := game.hud.action_bar._context_box.get_children().filter(func(b: Button) -> bool: return b.get_meta("action_id", "") == "boulder-options")

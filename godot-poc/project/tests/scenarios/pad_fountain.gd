@@ -21,6 +21,7 @@ func run() -> void:
 		return
 	expect(bar.keycaps.search.visible and bar.keycaps.search.text == "A", "A never drinks from a fountain")
 	expect(action.text == "Fountain options…" and not bar.here.visible, "L3 has a single menu label and never advertises a direct drink")
+	expect(action.icon != null and game.world.terrain.underfoot_feature == TileResolver.shared().texture("fountain"), "the same fountain is visible on the dock and at Astrid's foot")
 	await screenshot("fountain")
 	var turn := game.state.status.turn()
 	await press_pad(JOY_BUTTON_LEFT_STICK)

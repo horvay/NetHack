@@ -30,3 +30,38 @@ func run() -> void:
 	await hover_cell(pos)
 	await get_tree().create_timer(0.6).timeout
 	await screenshot("stone-and-living")
+	var carving := resolver.statue_texture(id)
+	expect(game.hud.inspector._icon.texture == carving, "hover shows the sculpture")
+	expect(TerrainLayer.object_style({"semanticKind": "object", "text": "b - an apple named statue of a dog"}) == "plain", "a nickname cannot turn fruit into stone")
+	mark()
+	await type_text("l")
+	await wait_for_command_prompt()
+	await settle_camera()
+	var pile := game.state.map.pile(pos)
+	if not expect(game.state.map.hero == pos and pile.size() == 1 and ItemText.icon(pile[0], game.state) == carving, "the floor view keeps the pedestal"):
+		return
+	await type_text(",")
+	await get_tree().create_timer(0.4).timeout
+	var ground := game.dialogs.active as ContainerScreen
+	if ground:
+		await click_control(ground._left.get_child(0))
+		await screenshot("select-statue")
+		mark()
+		await click_control(ground._move_out)
+		await wait_for_command_prompt(4.0)
+		await get_tree().create_timer(0.4).timeout
+		await press(KEY_ESCAPE)
+		await get_tree().create_timer(0.35).timeout
+	if not expect(game.state.map.pile(pos).is_empty(), "picked up the statue"):
+		return
+	await type_text("i")
+	await get_tree().create_timer(0.35).timeout
+	var pack := game.dialogs.active as InventoryScreen
+	if not expect(pack != null, "opened inventory"):
+		return
+	for slot in pack._slots:
+		if "statue" in ItemText.display_name(slot.item):
+			await click_control(slot)
+			break
+	await screenshot("stone-in-pack")
+	expect(ItemText.icon(pack.selected, game.state) == carving, "a carried statue keeps the same stone and pedestal")

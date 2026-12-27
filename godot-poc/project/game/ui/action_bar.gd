@@ -9,6 +9,7 @@ var _dock: PanelContainer
 var _rail: HBoxContainer
 var _row: HBoxContainer
 var _context_box: HBoxContainer
+var landmarks: MapLandmarks
 var _buttons: Dictionary = {}
 var keycaps: Dictionary = {}
 var _tip: Label
@@ -18,11 +19,12 @@ var _pad_action: Dictionary = {}
 var _tile_shortcut := ""
 var _trigger_actions := {}
 var _route_preview_held := false
-var _escape_press := Vector2.INF
-var _escape_until := 0
+var _guarded_press := Vector2.INF
+var _guarded_until := 0
 var here: Button
 var guide: Button
 var mode_button: Button
+var run_button: Button
 var rest_count: SpinBox
 
 const ACTIONS := [
@@ -33,14 +35,15 @@ const ACTIONS := [
 	{"id": "cast", "label": "Cast", "key": "Z", "keys": "Z", "art": "wand-class-icon", "tip": "Cast a spell"},
 	{"id": "spells", "label": "Spells", "key": "+", "keys": "+", "art": "spellbook-class-icon", "tip": "Review and arrange your spells"},
 	{"id": "look", "label": "Look", "key": ";", "ui": "look", "art": "lenses", "tip": "Look closely at a square"},
-	{"id": "map", "label": "Map", "key": "Tab", "ui": "overview", "art": "magic-mapping-scroll", "tip": "Toggle the full level view"},
+	{"id": "map", "label": "Map", "key": "Tab", "ui": "overview", "art": "magic-mapping-scroll", "tip": "Full map · Find known stairs, doors and passages"},
 	{"id": "commands", "label": "Commands", "key": "F8", "ui": "palette", "art": "book-of-the-dead", "tip": "Find any command by name"},
 	{"id": "menu", "label": "Menu", "key": "Esc", "ui": "game_menu", "art": "", "tip": "Settings, messages, saving and more"},
 ]
-const TILE_MENUS := {"quaff-fountain": "Fountain options…", "sit": "Throne options…", "offer": "Altar options…",
+const TILE_MENUS := {"quaff-fountain": "Fountain options…", "quaff-sink": "Sink options…", "sit": "Throne options…", "offer": "Altar options…",
 	"descend-shaft": "Descent options…", "eat-floor": "Food options…", "read-here": "Inscription…", "debris": "Debris…"}
 const PAD_KEYS := {"inventory": "X", "commands": "Y", "menu": "Start", "map": "Back", "look": "R3", "cast": "RT+RB", "spells": "RT+LB"}
-const ACTION_ART := {"push": "boulder", "boulder-options": "boulder", "follow": "speed-boots", "bend": "low-boots", "debris": "pickup-action-icon", "search-many": "brass-lantern", "next-wall": "low-boots", "pickup": "pickup-action-icon", "loot": "chest", "locked-box": "chest", "open": "open-door-action-icon", "locked-door": "open-door-action-icon",
+const ACTION_ART := {"quaff-fountain": "fountain", "quaff-sink": "sink", "sit": "throne", "offer": "altar",
+	"push": "boulder", "boulder-options": "boulder", "follow": "speed-boots", "bend": "low-boots", "debris": "pickup-action-icon", "search-many": "brass-lantern", "next-wall": "low-boots", "pickup": "pickup-action-icon", "loot": "chest", "locked-box": "chest", "open": "open-door-action-icon", "locked-door": "open-door-action-icon",
 	"untrap-here": "chest", "pay": "gold-piece", "lock-unlock": "skeleton-key", "lock-kick": "low-boots", "eat-floor": "food-class-icon", "descend-shaft": "stairs-down-action-icon"}
 
 
@@ -98,13 +101,14 @@ func setup(game_screen: GameScreen) -> void:
 			button.set_drag_forwarding(Callable(), _can_take_here, _take_here)
 			row.add_child(quick)
 			_separator(row)
-			mode_button = _make_button("", false)
-			_tile(mode_button, "movement-hint-icon")
+			var movement := VBoxContainer.new()
+			movement.add_theme_constant_override("separation", 3)
+			row.add_child(movement)
+			mode_button = _movement_button(movement, "Walk")
 			mode_button.pressed.connect(_choose_mode)
-			mode_button.draw.connect(func() -> void:
-				var p := Vector2(mode_button.size.x - 13, 14)
-				mode_button.draw_polyline(PackedVector2Array([p + Vector2(-4, 3), p, p + Vector2(4, 3)]), UiTheme.GOLD, 2.0, true))
-			row.add_child(mode_button)
+			mode_button.draw.connect(_mode_arrow)
+			run_button = _movement_button(movement, "Run")
+			run_button.pressed.connect(_toggle_run)
 			screen.input_router.move_mode_changed.connect(_show_mode)
 			_show_mode(screen.input_router.move_mode)
 
@@ -133,6 +137,13 @@ func setup(game_screen: GameScreen) -> void:
 	guide.tooltip_text = "Field guide and game manual"
 	guide.pressed.connect(func() -> void: screen.input_router.open_ui("help"))
 	_rail.add_child(guide)
+	landmarks = MapLandmarks.new()
+	landmarks.setup(screen)
+	for button in [landmarks.back, landmarks.walk]:
+		button.gui_input.connect(_remember_press.bind(button))
+	_rail.add_child(landmarks)
+	landmarks.visibility_changed.connect(_show_tip)
+	landmarks.selection_changed.connect(_show_tip)
 	resized.connect(_layout)
 	_layout.call_deferred()
 	screen.state.spells_changed.connect(_layout)
@@ -251,6 +262,8 @@ func _hint_key(spec: Dictionary) -> String:
 
 
 func relabel() -> void:
+	if landmarks.visible:
+		landmarks.refresh()
 	guide.text = "Guide"
 	if Motion.key_hints() and (GamepadRouter.active or size.x >= 1200):
 		guide.text = GamepadRouter.hint("Guide  F1", "Guide  RT+X")
@@ -365,25 +378,59 @@ func _on_pressed(spec: Dictionary) -> void:
 		screen.input_router.send_command(str(spec["keys"]))
 
 
+func _movement_button(stack: VBoxContainer, label: String) -> Button:
+	var button := _make_button(label, false)
+	button.custom_minimum_size = Vector2(95, 36)
+	button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	button.add_theme_font_size_override("font_size", 16)
+	stack.add_child(button)
+	return button
+
+
+func _toggle_run() -> void:
+	if screen.input_router.can_use_map_actions():
+		screen.input_router.move_mode = "rush" if screen.input_router.move_mode == "walk" else "walk"
+
+
 func _choose_mode() -> void:
 	if screen.input_router.can_use_map_actions():
 		screen.input_router.open_ui("movement")
 
 
 func _show_mode(mode: String) -> void:
-	var spec: Array = MovementMenu.MODES[mode]
-	mode_button.text = mode.capitalize()
-	UiTheme.icon_button(mode_button, spec[1], 36)
-	mode_button.tooltip_text = spec[2] + " Click to choose how to move." + ("" if mode == "walk" else " Esc returns to Walk.")
-	var color := UiTheme.INK if mode == "walk" else (UiTheme.GOLD if mode == "run" else UiTheme.BAD)
-	mode_button.add_theme_color_override("font_color", color)
-	if mode == "walk":
-		_set_tile_style(mode_button)
+	var active := mode != "walk"
+	var spec: Array = MovementMenu.MODES["run" if mode == "rush" else mode]
+	mode_button.text = "Run" if mode == "rush" else "Long run" if mode == "run" else mode.capitalize()
+	mode_button.tooltip_text = (spec[2] if mode != "rush" else "Run straight once.") + " Click for movement options."
+	if mode == "run":
+		mode_button.icon = null
 	else:
-		mode_button.add_theme_stylebox_override("normal", UiTheme.button_style(UiTheme.PANEL_SOLID.lerp(color, 0.2), color))
+		UiTheme.icon_button(mode_button, spec[1], 22)
+	run_button.text = "Cancel" if active else "Run"
+	run_button.tooltip_text = "Return to Walk" if active else "Run straight once. Stop at forks, bends or danger."
+	if active:
+		run_button.icon = null
+	else:
+		UiTheme.icon_button(run_button, "speed-boots", 23)
+	var color := UiTheme.BAD if mode == "fight" else UiTheme.GOLD
+	mode_button.add_theme_color_override("font_color", color if active else UiTheme.INK)
+	for button in [mode_button, run_button]:
+		_set_tile_style(button)
+		if active and button == mode_button:
+			button.add_theme_stylebox_override("normal", UiTheme.button_style(UiTheme.PANEL_SOLID.lerp(color, 0.2), color))
+		for key in ["normal", "hover", "pressed"]:
+			var box: StyleBoxFlat = button.get_theme_stylebox(key)
+			box.set_content_margin_all(3)
+			if button == mode_button:
+				box.content_margin_right = 14
 	if _tip:
 		_refresh_keycaps()
 		_show_tip()
+
+
+func _mode_arrow() -> void:
+	var p := Vector2(mode_button.size.x - 9, mode_button.size.y / 2 - 2)
+	mode_button.draw_polyline(PackedVector2Array([p + Vector2(-4, 4), p, p + Vector2(4, 4)]), UiTheme.GOLD, 2.0, true)
 
 
 func _add_rest_count(stack: VBoxContainer) -> void:
@@ -425,13 +472,47 @@ func set_aiming(aiming: bool) -> void:
 	_show_tip()
 
 
+var _cursor_here := true
+
+
+func set_map_cursor(cell: Vector2i) -> void:
+	var at_hero := cell == screen.state.map.hero or cell == Wayfinding.NONE
+	if _cursor_here != at_hero:
+		_cursor_here = at_hero
+		_show_tip()
+
+
+## Many players stay in the overview between moves. Keep the same button
+## for what they just landed on, especially when a trap interrupts travel.
+func map_primary() -> Dictionary:
+	if not landmarks.visible or _pad_action.is_empty():
+		return {}
+	if GamepadRouter.active and not _cursor_here:
+		return {}
+	if landmarks.selected != Wayfinding.NONE and (GamepadRouter.active or _pad_action.id != "struggle"):
+		return {}
+	if _pad_action.id in ["struggle", "pickup", "loot", "locked-box", "stairs"]:
+		return _pad_action
+	return {}
+
+
 func _show_tip() -> void:
-	var standard := not (_browsing or _aiming)
-	_context_box.visible = standard
+	var standard := not (_browsing or _aiming or landmarks.visible)
+	var local := map_primary()
+	_context_box.visible = standard or not local.is_empty()
+	for button in _context_box.get_children():
+		if standard:
+			button.visible = not GamepadRouter.active or not button.has_meta("alternate_kick")
+		else:
+			var id := str(button.get_meta("action_id", ""))
+			button.visible = not local.is_empty() and (id == local.id or (local.id == "stairs" and id == "wait-pet"))
 	var named_menu := GamepadRouter.active and _tile_shortcut != ""
 	here.visible = standard and not named_menu
 	here.text = "My tile  L3" if GamepadRouter.active and Motion.key_hints() else "My tile"
 	guide.visible = standard
+	if landmarks.visible:
+		_tip.hide()
+		return
 	if _browsing:
 		_tip.text = "D-pad  Browse   ·   L3  Options   ·   B  Back"
 		_tip.visible = Motion.key_hints()
@@ -447,7 +528,7 @@ func _show_tip() -> void:
 	_tip.text = GamepadRouter.hint("Click the floor to walk   ·   Right-click for actions", "Left stick  Move   ·   A  Search   ·   LT  Quick items")
 	if screen.input_router.move_mode != "walk":
 		_tip.visible = not GamepadRouter.active and size.x >= 1360 and _context_box.get_child_count() == 0
-		_tip.text = "Click to run once   ·   Esc to cancel" if screen.input_router.move_mode == "run" else "Click to attack once   ·   Esc to cancel"
+		_tip.text = "Click to attack once   ·   Esc to cancel" if screen.input_router.move_mode == "fight" else "Choose a direction   ·   Esc to cancel"
 
 
 var _last_context_key := ""
@@ -467,22 +548,33 @@ var _route_press := Vector2.INF
 func _remember_press(event: InputEvent, button: Button) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var point: Vector2 = button.get_global_transform() * event.position
-		if button.get_meta("action_id") == "struggle":
-			_escape_press = point
-			_escape_until = 0
-		else:
+		if button == landmarks.walk or button == landmarks.back or (landmarks.visible and button.get_meta("action_id", "") == "pickup"):
+			guard_repeat(point)
+		elif button.get_meta("action_id") == "struggle":
+			_guarded_press = point
+			_guarded_until = 0
+		elif button.get_meta("action_id", "") != "pickup":
 			_route_press = point
 
 
+func guard_repeat(point: Vector2) -> void:
+	_guarded_press = point
+	_guarded_until = Time.get_ticks_msec() + 800
+
+
 func _input(event: InputEvent) -> void:
-	# Absorb a quick repeat on a vanished Struggle button. Moving
+	# Absorb a quick repeat on a button that just disappeared. Moving
 	# the pointer or changing input method cancels the grace period.
-	if _escape_press != Vector2.INF:
-		if (_escape_until > 0 and Time.get_ticks_msec() >= _escape_until) \
-				or (event is InputEventMouse and event.position.distance_to(_escape_press) > 8.0) \
+	if _guarded_press != Vector2.INF:
+		if (_guarded_until > 0 and Time.get_ticks_msec() >= _guarded_until) \
+				or (event is InputEventMouse and event.position.distance_to(_guarded_press) > 8.0) \
 				or event is InputEventKey or event is InputEventJoypadButton:
-			_escape_press = Vector2.INF
-		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not screen.state.can_struggle:
+			_guarded_press = Vector2.INF
+		elif event is InputEventMouseMotion and _guarded_until > 0 and event.button_mask == 0:
+			# A repeat can send motion at the very same point. Do not
+			# preview a walk to the tile behind the vanished button.
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and (_guarded_until > 0 or not screen.state.can_struggle) and event.pressed:
 			get_viewport().set_input_as_handled()
 	if _route_press == Vector2.INF:
 		return
@@ -497,8 +589,8 @@ func over_finished_route(pos: Vector2) -> bool:
 
 func _after_request(request: Dictionary) -> void:
 	if request.get("kind") == "command":
-		if not screen.state.can_struggle and _escape_press != Vector2.INF and _escape_until == 0:
-			_escape_until = Time.get_ticks_msec() + 800
+		if not screen.state.can_struggle and _guarded_press != Vector2.INF and _guarded_until == 0:
+			_guarded_until = Time.get_ticks_msec() + 800
 		_arrived_by_route = _walking_route
 		_walking_route = false
 		if not _arrived_by_route:
@@ -713,7 +805,7 @@ func _refresh_context() -> void:
 				actions.insert(1 if not actions.is_empty() and actions[0].id == "stairs" else 0, box)
 			elif action.id in ["untrap-here", "pickup"] and action.primary:
 				actions.append(action)
-			elif action.id == "quaff-fountain" and not state.wayfinding.threatened:
+			elif action.id in ["quaff-fountain", "quaff-sink"] and not state.wayfinding.threatened:
 				actions.append(action)
 			elif action.id in ["debris", "wait-pet", "offer", "read-here", "sit", "eat-floor", "descend-shaft"]:
 				actions.append(action)
@@ -764,7 +856,9 @@ func _refresh_context() -> void:
 		_context_box.remove_child(child)
 		child.queue_free()
 	# Leave enough room for the message log, even at the largest UI scale.
-	var limit := MAX_CONTEXT if size.x >= 1450 else 2
+	var companion := actions.any(func(a: Dictionary) -> bool: return a.id == "wait-pet")
+	var searching_room := state.wayfinding.stalled and actions.any(func(a: Dictionary) -> bool: return a.id == "next-wall")
+	var limit := MAX_CONTEXT if size.x >= 1450 or searching_room or companion else 2
 	var overflow: Array[Dictionary] = []
 	if actions.size() > limit:
 		overflow = actions.slice(limit - 1)
@@ -778,8 +872,12 @@ func _refresh_context() -> void:
 	for action in actions:
 		var danger := str(action.get("danger", ""))
 		var accent := danger == ""
-		if on_stairs:
+		if companion:
+			accent = action.id == "wait-pet"
+		elif on_stairs and not searching_room:
 			accent = action.id == "stairs"
+		elif searching_room and action.id == "stairs":
+			accent = false
 		elif action.id in ["search-many", "next-wall", "pass-pet"]:
 			accent = action.primary
 		var button := _make_button(str(action.label), accent)
@@ -788,7 +886,10 @@ func _refresh_context() -> void:
 			button.custom_minimum_size.x = 184
 		var art := str(ACTION_ART.get(action.id, ""))
 		if action.id == "stairs":
-			art = "stairs-down-action-icon" if action.keys == ">" else "stairs-up-action-icon"
+			if action.has("usual_label"):
+				button.tooltip_text = action.tip
+				button.add_theme_color_override("font_color", UiTheme.WARN)
+			StairsBadges.button_marker(button, "down" if action.keys == ">" else "up")
 		elif action.id == "melee":
 			art = TileResolver.shared().asset_for_cell(state.map.cell(action.destination), state.character)
 			button.text = action.short
@@ -842,10 +943,18 @@ func _refresh_context() -> void:
 			button.mouse_entered.connect(screen.world.show_search_area.bind(true))
 			button.mouse_exited.connect(screen.world.show_search_area.bind(false))
 			button.tree_exiting.connect(screen.world.show_search_area.bind(false))
+		if action.id == "pickup":
+			button.gui_input.connect(_remember_press.bind(button))
 		if action.id == "pickup" and pile.size() == 1 and int(pile[0].get("objectId", 0)) > 0:
 			button.set_meta("floor_id", int(pile[0].objectId))
 			button.icon = ItemText.icon(pile[0], state)
-			button.tooltip_text = ItemText.display_name(pile[0]) + "\nClick to pick up or drag to a quick slot to pin"
+			var description := ItemText.display_name(pile[0]) + "\nClick to pick up or drag to a quick slot to pin"
+			# A Struggle button can turn into a pickup beneath the
+			# pointer. Wait for the pointer to return before covering the dock.
+			if _guarded_press != Vector2.INF:
+				button.mouse_exited.connect(button.set_tooltip_text.bind(description), CONNECT_ONE_SHOT)
+			else:
+				button.tooltip_text = description
 			button.set_drag_forwarding(PilePeek.start_drag.bind(screen, button, pile[0]), Callable(), Callable())
 		if danger != "":
 			button.add_theme_color_override("font_color", UiTheme.BAD if danger == "serious" else UiTheme.WARN)
@@ -892,6 +1001,10 @@ func _refresh_context() -> void:
 				_trigger_actions["search-many" if action.id == "search-many" else "route"] = action
 				pad_key = "RT+A" if action.id == "search-many" else "RT+Y"
 			_add_shortcut(button, str(action.keys), pad_key)
+		if action.id == "stairs":
+			# The pet may step alongside between two clicks. Reserve the
+			# usual width so the controls do not slide across the pointer.
+			button.custom_minimum_size.x = 242
 		# Keep the counted search still as loot is picked up at a wall.
 		# Elsewhere, keep pickup beside My tile when a ration adds Eat.
 		if action.id == "stairs" or (not on_stairs and action.id == ("search-many" if searching else "pickup")):

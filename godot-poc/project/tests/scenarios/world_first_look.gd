@@ -37,6 +37,7 @@ func run() -> void:
 	await screenshot("movement-menu")
 	await click_control(game.dialogs.active.buttons.run)
 	expect(game.input_router.move_mode == "run", "the Run choice switches to Run")
+	expect(bar.mode_button.text == "Long run" and bar.run_button.text == "Cancel", "the chosen run and its cancel action are distinct")
 	await screenshot("run-mode", 0.3)
 	var hero := game.state.map.hero
 	var target := Vector2i(-1, -1)
@@ -48,7 +49,7 @@ func run() -> void:
 	if expect(target.x >= 0 and target.x < hero.x - 1, "found floor to the west to run along"):
 		mark()
 		await click_cell(target)
-		await wait_for_event(func(e: Dictionary) -> bool: return e.get("name") == "bridge_command" and int(e.get("keycode", 0)) == 72, "the rush key H")
+		await wait_for_event(func(e: Dictionary) -> bool: return e.get("name") == "bridge_command" and int(e.get("keycode", 0)) == 71, "native G run")
 		await wait_for_command_prompt()
 		note("ran %s -> %s" % [hero, game.state.map.hero])
 		expect(game.state.map.hero.x < hero.x - 1, "the hero ran more than one step west")

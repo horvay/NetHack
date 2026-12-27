@@ -11,6 +11,7 @@ var _hp_change := 0
 var _hp_label: Node2D
 var _last_xp := -1
 var _last_gold := -1
+var _stepped := false
 var _vignette: ColorRect
 var _last_command_dir := Vector2i.ZERO
 var _rock := Wayfinding.NONE
@@ -40,18 +41,20 @@ func attach(game_screen: GameScreen) -> void:
 			_finish_push()
 			_finish_travel()
 			_finish_gold()
+			_offer_swap()
 		elif request.get("kind") != "busy":
 			_travel_goal = Wayfinding.NONE)
 	screen.state.message_added.connect(_on_message)
 	screen.state.hero_moved.connect(func(from: Vector2i, to: Vector2i) -> void:
 		clear_callout()
 		if from.x >= 0:
+			_stepped = true
 			_last_command_dir = (to - from).clampi(-1, 1))
 	_build_vignette()
 	screen.state.getpos_result.connect(func(lines: Array, cell: Vector2i) -> void: _show_callout(cell, str(lines[-1])))
 
 
-## Classic Travel can stop at the edge of known terrain. Leave a
+## A map click or classic Travel can stop short. Leave a
 ## specific interruption (combat, a pet, etc.) to NetHack's own line.
 func note_travel(destination: Vector2i) -> void:
 	_travel_goal = destination
@@ -65,6 +68,16 @@ func _finish_gold() -> void:
 	var hero := screen.state.map.hero
 	if _last_gold >= 0 and gold > _last_gold and hero.x >= 0:
 		screen.world.floaters.float_text(hero, "+%d" % (gold - _last_gold), UiTheme.GOLD, 13, TileResolver.shared().texture("gold-piece"))
+	elif _stepped and not screen.state.map.blind and not screen.state.wayfinding.threatened:
+		# Native travel usually leaves gold on the floor. Only the
+		# current pile, never the clicked destination, proves it is here.
+		var pile := screen.state.map.pile(hero)
+		if pile.size() == 1 and pile[0].get("publicClass") == "coin" and not ItemText.unpaid(pile[0]):
+			_show_callout(hero, "%d gold on the floor" % int(pile[0].quantity), true)
+			var id := int(pile[0].get("objectId", 0))
+			if id > 0:
+				_add_action("Pick up", _take_gold.bind(hero, id))
+	_stepped = false
 	_last_gold = gold
 
 
@@ -77,6 +90,8 @@ func _finish_travel() -> void:
 	var line := "Travel stopped short"
 	if not state.map.is_explored(destination):
 		line += " · Destination still unexplored"
+	elif not _stepped:
+		line = "No clear route · Try a single step"
 	screen.hud.feed.flash_notice(line)
 
 
@@ -169,8 +184,16 @@ func _on_message(entry: Dictionary) -> void:
 	var hero := screen.state.map.hero
 	if hero.x < 0 or entry.get("history", false):
 		return
+	# The weight limit depends on the hero and level. Only show a
+	# reason the engine actually gave for this attempted step.
+	if text in ["you are carrying too much to get through.", "your body is too large to fit through.", "you cannot pass that way."]:
+		var step := screen.state.last_direction
+		if step.length_squared() == 2 and not screen.state.map.blind and screen.state.map.is_explored(hero + step):
+			screen.input_router.clear_hover()
+			_show_callout(hero + step, str(entry.text))
 	if text.begins_with("you stop.") and text.ends_with(" is in the way!"):
 		_show_callout(hero, str(entry.text).trim_prefix("You stop.").strip_edges())
+		_callout.set_meta("stopped", text)
 	if text.begins_with("you turn into") or text.contains("return to human form") or text.contains("you return to") and text.contains("form"):
 		_shapeshift_at = Time.get_ticks_msec()
 	if text.begins_with("you hit") or text.begins_with("you smite") or text.begins_with("you kill") or text.begins_with("you destroy"):
@@ -236,11 +259,12 @@ func _actor_id_at(cell: Vector2i) -> String:
 ## follows the cell as the camera moves and leaves when the hero acts.
 func clear_callout() -> void:
 	if is_instance_valid(_callout):
+		_callout.hide()
 		_callout.queue_free()
 		_callout = null
 
 
-func _show_callout(cell: Vector2i, raw: String) -> void:
+func _show_callout(cell: Vector2i, raw: String, on_floor := false) -> void:
 	clear_callout()
 	var text := DialogHost.look_caption(raw)
 	var tries := int(screen.state.wayfinding.searched.get(cell, 0))
@@ -252,7 +276,9 @@ func _show_callout(cell: Vector2i, raw: String) -> void:
 	var label := Label.new()
 	label.text = text.substr(0, 1).to_upper() + text.substr(1)
 	label.add_theme_font_size_override("font_size", 18)
-	label.add_theme_color_override("font_color", UiTheme.INK)
+	label.add_theme_color_override("font_color", UiTheme.GOLD if on_floor else UiTheme.INK)
+	if on_floor:
+		label.add_theme_font_override("font", UiTheme.bold_font())
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	card.add_child(label)
 	screen.hud.root.add_child(card)
@@ -269,14 +295,107 @@ func _show_callout(cell: Vector2i, raw: String) -> void:
 	_place_callout()
 
 
+## Only the same free pile that the hero arrived on can be picked up.
+func _take_gold(hero: Vector2i, id: int) -> void:
+	if screen.state.map.hero != hero or screen.state.map.blind:
+		return
+	var pile := screen.state.map.pile(hero)
+	if pile.size() == 1 and pile[0].get("objectId") == id and pile[0].get("publicClass") == "coin" and not ItemText.unpaid(pile[0]):
+		screen.input_router.pickup_stack(id)
+
+
+## A pet may have moved by the time travel returns control. Offer
+## a swap only if an ordinary click on the same visible pet would too.
+func _offer_swap() -> void:
+	if not is_instance_valid(_callout) or not _callout.has_meta("stopped"):
+		return
+	var target := _monster_named(screen.state.map.hero, _callout.get_meta("stopped"), true)
+	_callout.remove_meta("stopped")
+	if target == Wayfinding.NONE:
+		return
+	var action := CellActions.click_intent(screen.state, target)
+	if action.id == "swap":
+		var arrow: String = CellActions.ARROWS[target - screen.state.map.hero]
+		_add_action("Swap " + arrow, screen.input_router.run_cell_action.bind(target, action))
+
+
+func _add_action(caption: String, accept: Callable) -> void:
+	var card := _callout
+	card.set_meta("opened_at", screen.get_viewport().get_mouse_position())
+	var label := card.get_child(0)
+	label.name = "Reason"
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 10)
+	card.add_child(row)
+	label.reparent(row, false)
+	var button := Button.new()
+	button.name = "TakeAction"
+	button.text = caption
+	button.focus_mode = Control.FOCUS_NONE
+	button.custom_minimum_size.y = 36
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	UiTheme.accent_button(button, UiTheme.TEAL)
+	button.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			screen.hud.action_bar.guard_repeat(button.get_global_transform() * event.position))
+	button.pressed.connect(func() -> void:
+		if card == _callout and card.is_visible_in_tree() and screen.input_router.can_use_map_actions() and not screen.dialogs.owns_input():
+			screen.input_router.clear_hover()
+			accept.call())
+	row.add_child(button)
+	card.reset_size()
+	_place_callout()
+
+
+func action_rect() -> Rect2:
+	if is_instance_valid(_callout) and _callout.has_meta("opened_at") and _callout.visible:
+		return _callout.get_global_rect()
+	return Rect2()
+
+
 var _callout: PanelContainer
 var _callout_age := 0.0
+
+
+## Keep a temporary button out of the eight movement squares and
+## away from the click that started travel. Leave the dock available
+## even when the room and HUD leave no clear spot for the extra button.
+func _place_action(at: Vector2, view: Vector2) -> void:
+	if screen.dialogs.owns_input() or not screen.input_router.can_use_map_actions() or screen.input_router.move_mode != "walk" or screen.world.is_overview():
+		_callout.hide()
+		return
+	var hud := screen.hud
+	var size := _callout.size
+	var gap := 1.5 * WorldView.TILE * screen.world.camera.zoom.x + 10.0
+	var origin: Vector2 = _callout.get_meta("opened_at")
+	var avoid := [Rect2(origin, Vector2.ZERO).grow(10), Rect2(at, Vector2.ZERO).grow(gap - 1)]
+	for panel: Control in [hud.minimap, hud.hero_card, hud.exploration_tip, hud.level_banner, hud.action_bar._rail, screen.danger.panel]:
+		if panel.is_visible_in_tree():
+			avoid.append(panel.get_global_rect().grow(8))
+	var bounds := Rect2(10, 10, view.x - 20, view.y - 134)
+	var left := hud.hero_card.get_global_rect().end.x + 9
+	var right := hud.minimap.get_global_rect().position.x - size.x - 9
+	var center := clampf(at.x - size.x / 2, bounds.position.x, bounds.end.x - size.x)
+	var above := at.y - gap - size.y
+	var below := at.y + gap
+	for place: Vector2 in [Vector2(center, above), Vector2(clampf(center, left, maxf(left, right)), above),
+			Vector2(center, below), Vector2(at.x + gap, at.y - size.y / 2), Vector2(at.x - gap - size.x, at.y - size.y / 2)]:
+		var area := Rect2(place, size)
+		if bounds.encloses(area) and not avoid.any(func(region: Rect2) -> bool: return area.intersects(region)):
+			_callout.position = place
+			_callout.show()
+			return
+	_callout.hide()
 
 
 func _place_callout() -> void:
 	var cell: Vector2i = _callout.get_meta("cell")
 	var at := screen.world.screen_of_cell(cell)
 	var view := get_viewport().get_visible_rect().size
+	if _callout.has_meta("opened_at"):
+		_place_action(at, view)
+		return
 	var offset := 16.0 * screen.world.camera.zoom.y + 12.0
 	var hero := screen.world.screen_of_cell(screen.state.map.hero)
 	var x := clampf(at.x - _callout.size.x / 2.0, 10, view.x - _callout.size.x - 10)
@@ -307,5 +426,7 @@ func _process(delta: float) -> void:
 		return
 	_callout_age += delta
 	_place_callout()
+	if action_rect().has_point(screen.get_viewport().get_mouse_position()):
+		_callout_age = 0.0
 	if _callout_age > 6.0:
 		clear_callout()

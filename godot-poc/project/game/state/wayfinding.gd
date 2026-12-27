@@ -12,6 +12,11 @@ const GROUND := [Terrain.Kind.FLOOR, Terrain.Kind.FEATURE, Terrain.Kind.CORRIDOR
 	Terrain.Kind.DOORWAY, Terrain.Kind.DOOR_OPEN, Terrain.Kind.ICE]
 const NONE := Vector2i(-1, -1)
 const STALLED_STEPS := 5
+## A cue to vary the search, never a claim that a wall is solid.
+const SUGGEST_ALTERNATIVE_AFTER := 3
+## Stationary creatures with only contact responses (monsters.h). A
+## distant mold cannot pursue the hero. Never route through one.
+const PASSIVE := ["brown mold", "yellow mold", "green mold", "red mold", "blue jelly", "spotted jelly"]
 
 var stairs := {}          # cell -> cmap, including stairs under a creature
 var traps := {}           # revealed floor hazards, including those under loot
@@ -23,11 +28,13 @@ var pets: Array[Vector2i] = []
 var last_seen := {}       # cell -> last confirmed pet sighting, for display only
 var _pet_sightings := {}
 var _drawn_actors := {}
-var _stair_pets := {}
-var _stair_level := NONE
-var _stair_depth := 0
+var _recent_pets := {}
+var _recent_level := NONE
+var _recent_depth := 0
 var searched := {}        # wall or blank square -> turns spent searching beside it
 var threatened := false
+var search_blocked := false
+var _moving_threat := false
 var stalled := false
 var _walls := {}
 var _end_rock := {}
@@ -77,6 +84,8 @@ func update(map: MapModel, caught := false) -> void:
 	last_seen.clear()
 	pets.clear()
 	threatened = false
+	search_blocked = false
+	_moving_threat = false
 	stalled = false
 	_out_of_routes = false
 	for i in map.cells.size():
@@ -108,8 +117,17 @@ func update(map: MapModel, caught := false) -> void:
 					pets.append(pos)
 				elif not CellActions.is_friendly(cell):
 					threatened = true
+					var creature := str(cell.get("semanticName", "")) if cell.get("semanticKnown") == true else ""
+					if creature not in PASSIVE:
+						_moving_threat = true
+					# A lichen can approach and stick to the hero. Allow
+					# the picture across a room, never a ten-turn shortcut.
+					var delta := (pos - map.hero).abs()
+					var distance := maxi(delta.x, delta.y)
+					if distance <= 1 or (creature not in PASSIVE and (creature != "lichen" or distance <= 2)):
+						search_blocked = true
 		if (info.cmap >= 49 and info.cmap <= 73) or "trap.known" in cell.get("actionAffordances", []) \
-				or CellActions.is_boulder(cell):
+				or CellActions.is_boulder(cell) or cell.get("semanticKind") == "invisible":
 			_blocked[pos] = true
 
 	var previous := _here
@@ -157,7 +175,7 @@ func update(map: MapModel, caught := false) -> void:
 	# the walls is no help. Use only its visible footprint, even after
 	# the coins have been picked up.
 	var tiny := reachable.size() == 4 and current_room().size == Vector2i(2, 2)
-	_out_of_routes = not caught and not threatened and has_wall and not tiny \
+	_out_of_routes = not caught and not search_blocked and has_wall and not tiny \
 			and doors.is_empty() and openings.is_empty() and not has_descent() \
 			and map.dnum == 0 and map.level.is_empty()
 	if not caught and not threatened and _ground.get(_here) == Terrain.Kind.CORRIDOR:
@@ -234,15 +252,19 @@ func at_passage_end() -> bool:
 
 ## A visible route elsewhere suppresses automatic advice. A player
 ## searching a dead end can still choose a counted search there.
-func can_search_many() -> bool:
+func can_suggest_search() -> bool:
 	return stalled or (_searched_from == _here and at_passage_end() and not threatened)
 
 
-## A counted attempt at a dead end is a natural time to look back
+func can_search_many() -> bool:
+	return can_suggest_search() and not _moving_threat
+
+
+## Repeated attempts at a dead end are a natural time to look back
 ## at doors and passage markers the player has already seen.
 func has_other_routes() -> bool:
 	return at_passage_end() and can_search_many() and not stalled \
-		and (not doors.is_empty() or not passages.is_empty()) and least_searched_at(_here) >= 10
+		and (not doors.is_empty() or not passages.is_empty()) and least_searched_at(_here) >= SUGGEST_ALTERNATIVE_AFTER
 
 
 ## A first room, the last room or an exhausted dead end. Pausing at
@@ -376,21 +398,20 @@ func remember_pets(map: MapModel, turn: int, names: Dictionary) -> void:
 		elif not stairs.has(pos) and not traps.has(pos) and not passages.has(pos):
 			last_seen[pos] = "%s last seen · Turn %d" % [memory.who, memory.turn]
 
-	# Compare the two settled views at a staircase. A travelling pet
-	# may simply be out of sight. Never assert it stayed on the floor.
-	if stairs.has(_here) and _stair_level != _level:
-		for actor: String in _stair_pets:
+	# Also compare views across falls and holes. Only the last confirmed
+	# sighting is public. A travelling pet may simply be out of sight.
+	if _recent_level != _level:
+		for actor: String in _recent_pets:
 			if not _drawn_actors.has(actor):
-				pet_out_of_sight.emit("%s last seen · Depth %d" % [_stair_pets[actor], _stair_depth], actor)
+				pet_out_of_sight.emit("%s last seen · Depth %d" % [_recent_pets[actor], _recent_depth], actor)
 				break
-	_stair_pets.clear()
-	if stairs.has(_here):
-		_stair_level = _level
-		_stair_depth = map.depth
-		for actor: String in _pet_sightings:
-			var memory: Dictionary = _pet_sightings[actor]
-			if turn - memory.turn <= 1:
-				_stair_pets[actor] = memory.who
+	_recent_pets.clear()
+	_recent_level = _level
+	_recent_depth = map.depth
+	for actor: String in _pet_sightings:
+		var memory: Dictionary = _pet_sightings[actor]
+		if turn - memory.turn <= 1:
+			_recent_pets[actor] = memory.who
 
 
 ## A straight, known approach to a marked corridor end. Running is an
@@ -506,11 +527,11 @@ func path_to(target: Vector2i) -> Array[Vector2i]:
 
 ## Choose where to stand beside a wall, trap, boulder or door. Prefer the
 ## square directly in front. Never route through an unexplored opening.
-func beside(target: Vector2i) -> Vector2i:
+func beside(target: Vector2i, prefer_straight := true) -> Vector2i:
 	var best := NONE
 	var length := 9999
 	for step: Vector2i in STEPS:
-		if best != NONE and step.x and step.y:
+		if prefer_straight and best != NONE and step.x and step.y:
 			break
 		var pos := target + step
 		var path := path_to(pos)

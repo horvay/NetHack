@@ -2,9 +2,6 @@ extends Scenario
 ## Each playable combination through the game's resolver, on the actual
 ## dungeon floor and a high-contrast checker for matte/edge inspection.
 
-var _checker: Texture2D
-
-
 func run() -> void:
 	var resolver := TileResolver.shared()
 	var ids := {}
@@ -15,11 +12,6 @@ func run() -> void:
 				expect(not ids.has(id), "unique portrait for %s %s %s" % [race, role, gender])
 				ids[id] = true
 	expect(ids.size() == 54, "each playable combination has a portrait")
-	var light := Image.create_empty(2, 2, false, Image.FORMAT_RGB8)
-	light.fill(Color("efefef"))
-	light.set_pixel(1, 0, Color("bababa"))
-	light.set_pixel(0, 1, Color("bababa"))
-	_checker = ImageTexture.create_from_image(light)
 	var sheet := Control.new()
 	sheet.set_anchors_preset(Control.PRESET_FULL_RECT)
 	sheet.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -85,4 +77,6 @@ func _backgrounds(sheet: Control) -> void:
 				var rect := Rect2(origin + Vector2(x, y) * 64, Vector2(64, 64))
 				sheet.draw_texture_rect(floors[(x + y + i) % floors.size()], rect, false)
 				rect.position.x += 320
-				sheet.draw_texture_rect(_checker, rect, false)
+				sheet.draw_rect(rect, Color("efefef"))
+				sheet.draw_rect(Rect2(rect.position + Vector2(32, 0), Vector2(32, 32)), Color("bababa"))
+				sheet.draw_rect(Rect2(rect.position + Vector2(0, 32), Vector2(32, 32)), Color("bababa"))

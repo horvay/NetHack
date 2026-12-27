@@ -37,7 +37,18 @@ func run() -> void:
 	expect(game.world._hovered == newt and not game.world._blocked_aim and game.world.compass.visible, "aim starts on the creature that opened the spell menu")
 	expect(game.dialogs.banner_label.text.contains("Click") and game.hud.inspector._intent.text.contains("west"), "the preview shows the direction and waits for a click")
 	expect(state.status.energy() == power and state.status.turn() == 1, "the spell has not been cast")
+	# A tall aim banner used to mask the name above the target.
+	get_window().size = Vector2i(1280, 720)
+	app.settings.minimap_size = "large"
+	app.settings.ui_scale = 1.5
+	app.apply_ui_scale()
+	await settle_camera()
 	await hover_cell(kitten)
+	await get_tree().create_timer(0.32).timeout
+	var card := game.hud.inspector
+	expect(card.visible and not game.dialogs.banner.get_global_rect().intersects(card.get_global_rect()), "the entire inspection card clears the aiming controls")
+	expect(not card.get_global_rect().has_point(game.world.screen_of_cell(kitten)), "the creature stays in view")
+	await screenshot("small-aim")
 	expect(game.world._hovered == kitten and state.status.turn() == 1, "the pointer can still choose another target")
 	mark()
 	await click_cell(newt)

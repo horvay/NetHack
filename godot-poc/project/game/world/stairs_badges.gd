@@ -7,6 +7,9 @@ const TILE := 32
 const AT_FOOT := Vector2(8, 25)
 const DOWN := Color("70f0e1")
 var terrain: TerrainLayer
+## The direction selector owns the corners of the hero's tile while
+## aiming. Keep every adjacent item, stair and hazard visible.
+var aiming := false
 var state: GameState
 
 
@@ -24,10 +27,15 @@ func _draw() -> void:
 		var tint := Color("c7d8f2c0") if not state.map.is_visible(pos) or state.map.blind else Color.WHITE
 		draw_texture_rect(terrain.unseen_marks[pos], Rect2(Vector2(pos * TILE) + Vector2(4, 4), Vector2(24, 24)), false, tint)
 	if not state.map.blind:
+		if not aiming and terrain.underfoot_feature and not state.wayfinding.traps.has(state.map.hero):
+			var foot := Vector2(state.map.hero * TILE) + Vector2(25, 25)
+			draw_circle(foot, 7.0, Color("0a191a"))
+			draw_arc(foot, 6.7, 0, TAU, 20, Color(UiTheme.TEAL, 0.85), 0.65, true)
+			draw_texture_rect(terrain.underfoot_feature, Rect2(foot - Vector2(6, 6), Vector2(12, 12)), false)
 		var pile := state.map.pile(state.map.hero)
-		if pile.size() > 1:
+		if not aiming and pile.size() > 1:
 			TerrainLayer.draw_pile_badge(self, Vector2(state.map.hero * TILE) + AT_FOOT, pile.size())
-		elif pile.size() == 1:
+		elif not aiming and pile.size() == 1:
 			# The actor may hide the whole sprite. Keep a single object
 			# visible at the hero's feet until it actually leaves the floor.
 			var item := ItemText.icon(pile[0], state)
@@ -36,28 +44,37 @@ func _draw() -> void:
 		for pos: Vector2i in terrain.covered_items:
 			var under := terrain.covered_items[pos]
 			var id := terrain.resolver.asset_for_cell(under, state.character)
-			var art := terrain.resolver.statue_texture(id) if TerrainLayer.object_style(under) == "statue" else terrain.resolver.texture(id)
+			var style := TerrainLayer.object_style(under)
+			var art := terrain.resolver.object_texture(id, style)
 			if art:
-				_draw_item_at_foot(pos, art, TerrainLayer.object_style(under) == "corpse")
+				_draw_item_at_foot(pos, art, style == "corpse")
 		for pos: Vector2i in state.wayfinding.last_seen:
 			draw_paw(self, ActorLayer.cell_center(pos), 9.0)
 		for pos: Vector2i in state.wayfinding.traps:
+			if aiming and pos == state.map.hero:
+				continue
 			# Keep the warning by a creature's feet, clear of its face.
 			var occupied := str(state.map.cell(pos).get("actorId", "")) != ""
-			var corner := Vector2(26, 26) if occupied else Vector2(5.5, 6)
-			draw_hazard(self, Vector2(pos * TILE) + corner, 6.8, state.map.is_visible(pos))
+			var corner := Vector2(24.5, 25) if occupied else Vector2(7.5, 8)
+			draw_hazard(self, Vector2(pos * TILE) + corner, 5.8 if occupied else 6.0, state.map.is_visible(pos))
 		for pos: Vector2i in state.wayfinding.passages:
 			# Mark the last visible tile. The empty space beyond it
 			# stays empty, even if there is actually a turn or wall.
 			var direction := state.wayfinding.passage_direction(pos)
 			var cell := state.map.cell(pos)
-			var occupied: bool = cell.get("semanticKind", "") in ["object", "item", "corpse", "statue"] \
-					or Terrain.classify(cell).kind in [Terrain.Kind.DOORWAY, Terrain.Kind.DOOR_OPEN]
+			var item: bool = cell.get("semanticKind", "") in ["object", "item", "corpse", "statue"]
+			var occupied: bool = item or Terrain.classify(cell).kind in [Terrain.Kind.DOORWAY, Terrain.Kind.DOOR_OPEN]
 			var center := ActorLayer.cell_center(pos)
-			# Keep an archway or a dropped item recognizable.
-			center += Vector2(-7.0, 6.0) if occupied else -direction * 1.5
+			# An object often extends down to the floor. Use the top
+			# corner opposite the pile count. Keep the archway clear.
+			if item:
+				center += Vector2(-9.0, -9.0)
+			else:
+				center += Vector2(-7.0, 6.0) if occupied else -direction * 1.5
 			draw_passage(self, center, direction, 3.25 if occupied else 5.0, state.map.is_visible(pos))
 	for pos: Vector2i in state.wayfinding.stairs:
+		if aiming and pos == state.map.hero:
+			continue
 		var down: bool = state.wayfinding.stairs[pos] in Terrain.DESCENTS
 		var color := DOWN if down else UiTheme.GOLD
 		if not state.map.is_visible(pos):
@@ -80,7 +97,7 @@ func _draw_item_at_foot(pos: Vector2i, item: Texture2D, corpse: bool) -> void:
 	draw_circle(foot, 7.0, Color("a19278") if corpse else Color("101619ee"))
 	draw_arc(foot, 6.5, 0, TAU, 20, Color(UiTheme.GOLD, 0.8), 0.6, true)
 	if corpse:
-		TerrainLayer.draw_corpse(self, item, Rect2(foot - Vector2(7, 9), Vector2(14, 14)))
+		draw_texture_rect(item, Rect2(foot - Vector2(7, 9), Vector2(14, 14)), false)
 	else:
 		draw_texture_rect(item, Rect2(foot - Vector2(6, 6), Vector2(12, 12)), false)
 
@@ -104,6 +121,17 @@ static func draw_hazard(canvas: CanvasItem, center: Vector2, r: float, lit: bool
 	canvas.draw_colored_polygon(triangle, amber)
 	canvas.draw_line(center + Vector2(0, -r * 0.43), center + Vector2(0, r * 0.16), ink, r * 0.24, true)
 	canvas.draw_circle(center + Vector2(0, r * 0.42), r * 0.13, ink, true, -1, true)
+
+
+## Dock actions and landmark buttons repeat the glyph from the map.
+static func button_marker(button: Button, kind: String) -> void:
+	button.icon = ImageTexture.create_from_image(Image.create_empty(24, 24, false, Image.FORMAT_RGBA8))
+	button.draw.connect(func() -> void:
+		var center := Vector2(24, button.size.y * 0.5)
+		if kind == "passage":
+			draw_passage(button, center, Vector2.RIGHT, 5.3, true)
+		else:
+			draw_arrow(button, center, kind == "down", 10, DOWN if kind == "down" else UiTheme.GOLD))
 
 
 static func draw_arrow(canvas: CanvasItem, center: Vector2, down: bool, radius: float, color: Color) -> void:

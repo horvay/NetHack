@@ -3,12 +3,11 @@ extends CanvasLayer
 ## Life-or-death states the eye must not miss, wherever the player is
 ## looking and whatever panel is open (this layer sits above the dialogs):
 ## a pulsing alert at the top centre that says what is wrong in plain words
-## (and, for hunger, offers Eat), and a red glow pulsing around the screen
+## with direct access to relevant supplies and a red glow around the screen
 ## edge while something is deadly. A short alarm sounds when a deadly state
 ## starts. Reduced motion: no pulse, still big and bright.
 ##
-## Only what the hero can tell (the no-spoiler rule): no cures, except that
-## the hungry should eat.
+## Use only known supplies. Looking at the pack never consumes anything.
 
 const DEADLY_HUNGER := ["Fainting", "Fainted", "Starved"]
 
@@ -19,6 +18,7 @@ var detail_label: Label
 var action_button: Button
 var _mark: Label
 var _slim := false
+var _action := ""
 var _glow: ColorRect
 var _glow_material: ShaderMaterial
 var _alerts: Array = []
@@ -95,9 +95,7 @@ func setup(game_screen: GameScreen) -> void:
 	action_button.custom_minimum_size = Vector2(0, 44)
 	action_button.add_theme_font_size_override("font_size", 18)
 	action_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	action_button.pressed.connect(func() -> void:
-		if screen.input_router.can_use_map_actions() and not _needs_strip():
-			screen.input_router.send_command("e"))
+	action_button.pressed.connect(_use_action)
 	row.add_child(action_button)
 
 	screen.hud.hero_card.resized.connect(_fit)
@@ -108,6 +106,7 @@ func setup(game_screen: GameScreen) -> void:
 		if panel.visible:
 			panel.offset_bottom = panel.offset_top + 1.0, CONNECT_DEFERRED)
 	screen.state.status_changed.connect(_refresh)
+	screen.state.inventory_changed.connect(_fit)
 	_refresh()
 
 
@@ -130,8 +129,7 @@ func alerts() -> Array:
 				"deadly": true, "eat": false})
 	var hp := status.number(StatusModel.Field.HP)
 	var hp_max := status.number(StatusModel.Field.HPMAX)
-	# NetHack's own "low hit points" line (hp < 5, or below a seventh).
-	if hp_max > 0 and hp > 0 and (hp < 5 or hp * 7 < hp_max):
+	if status.low_health():
 		list.append({"id": "hp", "title": "HIT POINTS LOW", "detail": "%d of %d left." % [hp, hp_max], "deadly": true, "eat": false})
 	if hunger == "Weak":
 		list.append({"id": hunger, "title": "WEAK FROM HUNGER", "detail": "Eat soon.", "deadly": false, "eat": true})
@@ -184,14 +182,20 @@ func _fit() -> void:
 	_slim = _needs_strip()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE if _slim else Control.MOUSE_FILTER_STOP
 	var narrow := screen.hud.banner_space() < 510.0
-	var eat := _alerts.any(func(a: Dictionary) -> bool: return a.eat)
+	_action = ""
+	if _alerts.any(func(a: Dictionary) -> bool: return a.eat):
+		_action = "eat"
+	elif announces("hp") and not ItemActions.supply(screen.state, "healing").is_empty():
+		_action = "healing"
+	elif _alerts[0].id == screen.state.status.encumbrance():
+		_action = "drop"
 	_mark.visible = not (_slim or narrow)
 	title_label.add_theme_font_override("font", UiTheme.bold_font() if _slim else UiTheme.heading_font())
 	title_label.add_theme_font_size_override("font_size", 16 if _slim else (20 if narrow else 26))
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if _slim else HORIZONTAL_ALIGNMENT_LEFT
 	detail_label.visible = not _slim
-	action_button.visible = eat and not _slim
-	action_button.text = GamepadRouter.hint("Eat…  e", "Eat…")
+	action_button.visible = _action != "" and not _slim
+	action_button.text = _action_label()
 	var color := Color("a1241d") if _alerts[0].deadly else Color("8a5615")
 	var style := UiTheme.panel_style(Color(color, 0.97), Color(1, 0.85, 0.7, 0.9), 5 if _slim else 12, 1, 4 if _slim else 20)
 	if _slim:
@@ -200,13 +204,36 @@ func _fit() -> void:
 		panel.scale = Vector2.ONE
 	panel.add_theme_stylebox_override("panel", style)
 	panel.offset_top = 0.0 if _slim else 14.0
-	screen.hud.place_banner(panel, 300.0 if _slim else (540.0 if eat or _alerts.size() > 1 else 420.0))
+	screen.hud.place_banner(panel, 300.0 if _slim else (540.0 if _action != "" or _alerts.size() > 1 else 420.0))
+
+
+func _use_action() -> void:
+	if not screen.input_router.can_use_map_actions() or _needs_strip():
+		return
+	match _action:
+		"eat":
+			screen.input_router.send_command("e")
+		"healing":
+			screen.input_router.open_ui("healing")
+		"drop":
+			screen.dialogs.open_ground(DialogHost.GroundMode.LIGHTEN_LOAD)
+
+
+func _action_label() -> String:
+	match _action:
+		"healing":
+			return "Healing ›"
+		"drop":
+			return "Drop…" if GamepadRouter.active or not Motion.key_hints() else "Drop…  D"
+		"eat":
+			return "Eat…" if GamepadRouter.active or not Motion.key_hints() else "Eat…  e"
+	return ""
 
 
 func _process(delta: float) -> void:
 	if not panel.visible:
 		return
-	if _slim != _needs_strip() or action_button.text != GamepadRouter.hint("Eat…  e", "Eat…"):
+	if _slim != _needs_strip() or action_button.text != _action_label():
 		_fit()
 	action_button.disabled = not screen.input_router.can_use_map_actions()
 	_time += delta

@@ -60,18 +60,30 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 					set_title(ItemText.sentence(name), "Bashing can destroy the box and its contents.")
 					_labels.y = "Bash open"
 		# Keep questions out of the player's way, with room for long choices.
-		resized.connect(_place_question)
-		ready.connect(_place_question)
-		card.resized.connect(_place_question)
-		if parsed.question.to_lower().contains("want to pray"):
+		if _is_floor_meal(text):
+			card_width = 560.0
+			ready.connect(avoid_target.bind(screen, screen.state.map.hero))
+		else:
+			resized.connect(_place_question)
+			ready.connect(_place_question)
+			card.resized.connect(_place_question)
+		if _is_floor_meal(text):
+			var warning := ItemActions.food_warning(screen.state, text)
+			if warning != "":
+				var risk := UiTheme.caption(warning, UiTheme.WARN, 19)
+				risk.name = "FoodRisk"
+				risk.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				body.add_child(risk)
+		elif parsed.question.to_lower().contains("want to pray"):
 			_build_prayer_facts()
 		elif parsed.question.to_lower() in ["really step into that hole?", "really step onto that trap door?", "really step into that trap door?"]:
 			var risk := UiTheme.caption(FALL_RISK, UiTheme.WARN, 19)
 			risk.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			body.add_child(risk)
-		elif parsed.question.to_lower() == "drink from the fountain?":
-			var risk := UiTheme.caption("May summon monsters.", UiTheme.WARN, 19)
-			risk.name = "FountainRisk"
+		elif parsed.question.to_lower() in ["drink from the fountain?", "drink from the sink?"]:
+			var sink: bool = parsed.question.to_lower() == "drink from the sink?"
+			var risk := UiTheme.caption("The water can scald you." if sink else "May summon monsters.", UiTheme.WARN, 19)
+			risk.name = "SinkRisk" if sink else "FountainRisk"
 			body.add_child(risk)
 		_build_choices()
 	var cancel: Button = null
@@ -91,12 +103,18 @@ func _place_question() -> void:
 	center.offset_top = clampf(get_viewport_rect().size.y - card.size.y - 260, 0, offset)
 
 
+static func _is_floor_meal(question: String) -> bool:
+	return question.ends_with(" here; eat it?") or question.ends_with(" here; eat one?")
+
+
 ## Answer labels that say what each letter does for this question (shop
 ## offers and bills read very differently from a plain yes/no).
 static func labels_for(question: String) -> Dictionary:
 	var q := question.to_lower()
 	var labels := CHOICE_LABELS.duplicate()
-	if q == "drink from the fountain?":
+	if _is_floor_meal(q):
+		labels.merge({"y": "Eat", "n": "Skip", "q": "Cancel"}, true)
+	elif q in ["drink from the fountain?", "drink from the sink?"]:
 		labels.y = "Drink"
 	elif q.ends_with("write with?"):
 		labels["-"] = "Use bare hands"

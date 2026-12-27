@@ -34,6 +34,7 @@ func run() -> void:
 	await screenshot("silhouette")
 	if not expect(state.map.blind and state.map.cell(spot).get("semanticKind") == "invisible", "an actual remembered creature mark"):
 		return
+	expect(state.wayfinding.path_to(spot).is_empty(), "no travel preview through a remembered creature")
 	var inspector := game.hud.inspector
 	expect(inspector.title.text == "Unseen creature" and inspector._intent.text == "Step or attack", "hover allows for an empty square")
 	await click_cell(spot, MOUSE_BUTTON_RIGHT)

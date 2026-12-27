@@ -58,6 +58,8 @@ var assets: Dictionary = {}
 var tile_map: Dictionary = {}
 var _textures: Dictionary = {}
 var _statues: Dictionary[String, Texture2D] = {}
+var _corpses: Dictionary[String, Texture2D] = {}
+var _distant: Dictionary[String, Texture2D] = {}
 ## asset_for_cell results by cell signature: a glyph's art never changes.
 var _memo: Dictionary = {}
 var _slug_regex := RegEx.create_from_string("[^a-z0-9]+")
@@ -86,8 +88,100 @@ func texture(asset_id: String) -> Texture2D:
 	if asset_id == "" or not assets.has(asset_id):
 		return null
 	if not _textures.has(asset_id):
-		_textures[asset_id] = load(TILE_DIR + asset_id + ".png")
+		var source := load(TILE_DIR + asset_id + ".png") as Texture2D
+		# This Qwen tile has dark green matte between the feet. Keep
+		# intentional greens on every other creature, including dragons.
+		if asset_id == "baby-orange-dragon" and source and source.get_size() == Vector2(32, 32):
+			var sprite := source.get_image()
+			for y in range(25, 28):
+				for x in sprite.get_width():
+					var pixel := sprite.get_pixel(x, y)
+					# The contact shadow continues past the rightmost
+					# toe as three dots floating below the curled tail.
+					if x > 20 or (pixel.g > pixel.r and pixel.g > pixel.b):
+						sprite.set_pixel(x, y, Color.TRANSPARENT)
+			source = ImageTexture.create_from_image(sprite)
+		_textures[asset_id] = source
 	return _textures[asset_id]
+
+
+## Use the same silhouette in the dungeon, inspection card, pack and pickup lists.
+func object_texture(asset_id: String, style: String) -> Texture2D:
+	match style:
+		"statue":
+			return statue_texture(asset_id)
+		"corpse":
+			return _corpse_texture(asset_id)
+		"distant":
+			return _distant_texture(asset_id)
+	return texture(asset_id)
+
+
+## At range the engine may report a class without an appearance. A
+## neutral silhouette avoids suggesting that the item has a specific color.
+func _distant_texture(asset_id: String) -> Texture2D:
+	if _distant.has(asset_id):
+		return _distant[asset_id]
+	var source := texture(asset_id)
+	if source == null:
+		return null
+	var icon := source.get_image()
+	for y in icon.get_height():
+		for x in icon.get_width():
+			var pixel := icon.get_pixel(x, y)
+			if pixel.a > 0:
+				var muted := Color("182532").lerp(Color("dbe4ea"), pixel.get_luminance())
+				muted.a = pixel.a
+				icon.set_pixel(x, y, muted)
+	_stamp(icon, ["..#####..", ".#ooooo#.", "#oo###oo#", "#oo#.#oo#", ".##.#oo#.", "...#oo#..", "...#oo#..", "...####..", "...#oo#..", "...#oo#..", "...####.."], Color("ffdf89"))
+	_distant[asset_id] = ImageTexture.create_from_image(icon)
+	return _distant[asset_id]
+
+
+static func _stamp(icon: Image, rows: Array, ink: Color) -> void:
+	for y in rows.size():
+		for x in rows[y].length():
+			var dot: String = rows[y][x]
+			if dot != ".":
+				icon.set_pixel(icon.get_width() - 11 + x, y + 1, ink if dot == "o" else Color("211a21"))
+
+
+## A fallen creature, on its side over a dark stain. Keep the live tile intact.
+func _corpse_texture(asset_id: String) -> Texture2D:
+	if _corpses.has(asset_id):
+		return _corpses[asset_id]
+	var source := texture(asset_id)
+	if source == null:
+		return null
+	var body := source.get_image()
+	var bounds := body.get_used_rect()
+	if not bounds.has_area():
+		return null
+	body = body.get_region(bounds)
+	# A quarter-turn would stand a horizontal animal on its nose.
+	if bounds.size.x > bounds.size.y:
+		body.flip_y()
+	else:
+		body.rotate_90(CLOCKWISE)
+	var height := mini(17, roundi(26.0 * body.get_height() / body.get_width()))
+	body.resize(26, maxi(1, height), Image.INTERPOLATE_NEAREST)
+	var icon := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	icon.fill_rect(Rect2i(10, 18, 12, 10), Color("5908058c"))
+	icon.fill_rect(Rect2i(6, 19, 20, 8), Color("5908058c"))
+	icon.fill_rect(Rect2i(4, 21, 24, 4), Color("5908058c"))
+	for y in body.get_height():
+		for x in body.get_width():
+			var pixel := body.get_pixel(x, y)
+			if pixel.a > 0.0:
+				var tint := pixel.lerp(Color.WHITE * pixel.get_luminance(), 0.4)
+				tint.a = pixel.a
+				var at := Vector2i(x + 3, y + 25 - body.get_height())
+				icon.set_pixelv(at, icon.get_pixelv(at).blend(tint * Color(0.76, 0.64, 0.59)))
+	# A bone-white skull still reads on a curled or nearly round creature.
+	var skull := ["..#####..", ".#ooooo#.", "#ooooooo#", "#o##o##o#", "#o##o##o#", ".#oo#oo#.", "..#ooo#..", "..#o#o#..", "..#####.."]
+	_stamp(icon, skull, Color("eee0be"))
+	_corpses[asset_id] = ImageTexture.create_from_image(icon)
+	return _corpses[asset_id]
 
 
 ## The creature and its statue share a silhouette, never the live palette.

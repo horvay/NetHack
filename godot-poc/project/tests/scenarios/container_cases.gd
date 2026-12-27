@@ -13,8 +13,8 @@ extends Scenario
 ##      a turn passes and the screen closes with NetHack's words;
 ##   5. a heavily loaded hero takes all from a box: the light dagger moves,
 ##      the splint mails stay, and the status says why in plain words;
-##   6. a box and a chest both picked at "Loot which containers?": the box's
-##      screen, then the chest's once it closes.
+##   6. a box and a chest both picked at "Loot which containers?".
+##      Closing the first opens the second in NetHack's order.
 
 
 func run() -> void:

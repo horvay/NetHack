@@ -1,0 +1,17 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "map/occupied-stairs",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 7, "lit": true, "suppressAdjacentMonsters": true, "pet": "none",
+    "map": {
+      "topLeft": { "dx": -4, "dy": -2 },
+      "rows": ["-----------", "|.........|", "|.<.@...>.|", "|.........|", "-----------"]
+    }
+  },
+  "ground": [],
+  "monsters": [{ "typeId": "RED_MOLD", "at": { "dx": 4, "dy": 0 }, "attitude": "hostile" }],
+  "inventory": [],
+  "expectedPublicFacts": { "mapAffordances": ["stairs up", "red mold on the down stairs"] }
+}

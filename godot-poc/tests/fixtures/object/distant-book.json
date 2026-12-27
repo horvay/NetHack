@@ -1,0 +1,19 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "object/distant-book",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 9, "lit": true, "suppressAdjacentMonsters": true, "pet": "none",
+    "map": {
+      "topLeft": { "dx": -3, "dy": -2 },
+      "rows": ["-------------", "|...........|", "|..@........|", "|...........|", "-------------"]
+    }
+  },
+  "ground": [
+    { "at": { "dx": 6, "dy": 0 }, "object": { "typeId": "PARCHMENT", "identityKnown": false, "appearanceKnown": false } }
+  ],
+  "inventory": [],
+  "monsters": [],
+  "expectedPublicFacts": { "groundRows": ["spellbook"] }
+}

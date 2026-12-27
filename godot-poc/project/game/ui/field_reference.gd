@@ -23,7 +23,7 @@ const SURVIVAL := [
 ]
 const PAD := [
 	["Explore", ["Left stick", "Move or attack"], ["D-pad", "Step"], ["RT + move", "Run"], ["A", "Marked action"], ["L3", "My tile"], ["B", "Back or cancel"]],
-	["Map", ["Back", "Full map"], ["D-pad + A", "Choose a square"], ["LB / RB", "Zoom"], ["R3", "Look closely"], ["RT + LB", "Spellbook"], ["LB / RB", "Aim · Ceiling / floor"]],
+	["Map", ["Back", "Full map"], ["D-pad + A", "Choose a square"], ["LB / RB", "Zoom · Find on map"], ["R3", "Look closely"], ["RT + LB", "Spellbook"], ["LB / RB", "Aim · Ceiling / floor"]],
 	["Menus", ["X", "Inventory"], ["LT", "Quick items"], ["Y", "Commands"], ["RT + X", "Field guide"], ["RT + RB", "Cast a spell"], ["Start", "Pause or save"]],
 ]
 const ROUTES := [["RT + A", "Search 10 turns"], ["RT + Y", "Follow route"]]
@@ -38,7 +38,7 @@ const EXTRA := [
 	["Magic & dungeon", "cast", "spells", "pray", "offer", "kick", "loot", "force", "untrap"],
 ]
 const MORE := [
-	["Look", ["Hover", "Inspect"], [":", "Look here"], ["Wheel", "Zoom"], ["Ctrl +/−", "Zoom"], ["Ctrl + X", "Character"]],
+	["Look", ["Hover", "Inspect"], [":", "Look here"], ["Wheel", "Zoom"], ["Ctrl +/−", "Zoom"], ["F9", "Find on map"], ["F10", "Walk to mark"], ["Ctrl + X", "Character"]],
 	["In a list", ["/", "Search"], ["↓", "Highlight match"], ["Enter", "Choose"], ["Esc", "Leave search"], ["Letter", "Pick item"]],
 	["Classic", ["Numpad", "Move"], ["h j k l", "Move straight"], ["y u b n", "Move diagonally"], ["#", "Extended command"], ["?", "Classic help"]],
 ]

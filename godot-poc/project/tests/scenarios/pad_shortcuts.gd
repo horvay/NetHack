@@ -84,7 +84,7 @@ func run() -> void:
 		return
 	await _trigger()
 	expect(game.state.request.get("kind") == "direction" and not game.dialogs.owns_input(), "the trigger cannot replace a direction prompt")
-	expect("Fire" in game.dialogs._pad_hint, "choosing a direction fires immediately")
+	expect("May fire several" in game.dialogs._pad_hint and "Stick or D-pad" in game.dialogs._pad_hint, "aim shows the possible volley and the controls that fire it")
 	var labels := game.dialogs.banner_chips.get_children().map(func(button: Button) -> String: return button.text)
 	expect("Ceiling  LB" in labels and "Floor  RB" in labels, "directions above and below cannot be confused with north and south")
 	expect(not game.hud.action_bar.keycaps.search.visible and not game.hud.action_bar.keycaps.inventory.visible, "only active aiming controls show pad badges")

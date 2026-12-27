@@ -60,8 +60,8 @@ func _init() -> void:
 
 
 func relabel() -> void:
-	_controls.text = GamepadRouter.hint("Drag to pan    ·    Wheel to zoom    ·    Click the map title for an overview",
-			"Back  Map    ·    D-pad  Browse    ·    A  Choose    ·    B  Return")
+	_controls.text = GamepadRouter.hint("Drag to pan    ·    Wheel to zoom    ·    Map → Find    ·    Travel to the mark",
+			"Back  Map    ·    LB / RB  Find    ·    D-pad  Browse    ·    A  Choose    ·    B  Return")
 
 
 func _paint(tile: Control, kind: String) -> void:

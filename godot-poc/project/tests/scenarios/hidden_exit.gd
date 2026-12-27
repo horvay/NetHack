@@ -19,6 +19,14 @@ func run() -> void:
 	expect(not tip.visible and app.settings.seen_tips.is_empty(), "no interruption at spawn")
 	expect(ways.doors.is_empty() and not ways.has_descent(), "neither a door nor a way down is known")
 	expect(ways.openings.is_empty(), "the visible room has no unexplored opening")
+	await press(KEY_TAB)
+	var places := game.hud.action_bar.landmarks
+	expect(places.visible and places.buttons.up.visible and not places.buttons.down.visible and not places.buttons.door.visible and not places.buttons.passage.visible, "the map presents only the known staircase")
+	await press(KEY_F9)
+	await screenshot("no-spoilers")
+	expect(places.selected == spawn and places.walk.disabled, "a secret exit cannot be targeted")
+	await press(KEY_TAB)
+	await settle_camera()
 	for i in 2:
 		mark()
 		await click_control(game.hud.action_bar._buttons.wait)

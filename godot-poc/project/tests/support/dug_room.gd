@@ -1,6 +1,7 @@
 extends Scenario
 ## Two release-core journeys start here. The Archeologist digs to a
-## generated room containing loot and a hidden trap. Seed 74.
+## generated room containing loot and a hidden trap. The test runner
+## pairs seed 74 with the original full-moon calendar.
 
 func enter_dug_room() -> bool:
 	get_window().size = Vector2i(1600, 900)

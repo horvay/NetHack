@@ -41,6 +41,7 @@ var _fit_entry := true
 var _shake := 0.0
 var _hovered := Vector2i(-1, -1)
 var _walk_preview := false
+var _run_preview := false
 var _search_hover := false
 var _search_pulse := 0.0
 var _search_tween: Tween
@@ -115,7 +116,7 @@ func setup(game_state: GameState) -> void:
 	add_child(symbols)
 	beacon = Node2D.new()
 	beacon.visible = false
-	beacon.z_index = 6
+	beacon.z_index = 3 # Beneath the stair, trap and item markers.
 	beacon.draw.connect(_draw_beacon)
 	add_child(beacon)
 
@@ -131,6 +132,9 @@ func setup(game_state: GameState) -> void:
 	compass.draw.connect(_draw_compass)
 	compass.visible = false
 	add_child(compass)
+	compass.visibility_changed.connect(func() -> void:
+		stairs.aiming = compass.visible
+		stairs.queue_redraw())
 	state.request_changed.connect(func(request: Dictionary) -> void:
 		reticle.visible = str(request.get("kind", "")) == "map_target"
 		reticle.queue_redraw()
@@ -217,7 +221,8 @@ func _process(delta: float) -> void:
 ## map grows. A long travel replay waits until the hero reaches the room.
 func _follow_target(hero: Vector2) -> Vector2:
 	var tile := Vector2i((hero / TILE).floor())
-	if tile == state.map.hero and tile != _framed_cell:
+	var entered := tile == state.map.hero and tile != _framed_cell
+	if entered:
 		_framed_cell = tile
 		if not _room.has_point(tile):
 			_room = state.wayfinding.current_room()
@@ -243,6 +248,18 @@ func _follow_target(hero: Vector2) -> Vector2:
 		# off the side. Leave space ahead for the newly visible doorway.
 		drift = drift.min(view * Vector2(0.103, 0.09))
 	_anchor = _anchor.clamp(hero - drift, hero + drift)
+	# On entering a corridor, leave room for the entire footprint at
+	# either edge. Keep the camera still if vision changes mid-turn.
+	if entered and not _room.has_area() and not state.map.blind:
+		var span := view.x * 0.5 - TILE * 0.65
+		var lo := hero.x - drift.x
+		var hi := hero.x + drift.x
+		for pos: Vector2i in state.wayfinding.passages:
+			if pos.y == tile.y and absf(pos.x - tile.x) * TILE <= span:
+				var x := ActorLayer.cell_center(pos).x
+				lo = maxf(lo, x - span)
+				hi = minf(hi, x + span)
+		_anchor.x = clampf(_anchor.x, lo, hi)
 	var lift := 10.0 if short else 30.0
 	var target := _anchor + Vector2(0, lift / camera.zoom.y)
 	if _room.has_point(tile):
@@ -479,6 +496,13 @@ func toggle_overview() -> void:
 	view_changed.emit()
 
 
+## Selecting a landmark after a drag should bring its marker back into view.
+func refit_overview() -> void:
+	if _overview and _panned:
+		_panned = false
+		_fit_overview(Motion.enabled())
+
+
 func _fit_overview(animated: bool) -> void:
 	# Leave enough room above and below for both corners of the HUD.
 	var bounds := explored_bounds().grow(1)
@@ -554,9 +578,10 @@ func explored_bounds() -> Rect2i:
 func _draw_beacon() -> void:
 	var scale := 1.0 / maxf(camera.zoom.x, 0.05)
 	var t := fmod(Time.get_ticks_msec() / 1000.0, 1.4) / 1.4 if Motion.enabled() else 0.28
-	var radius := (10.0 + 26.0 * t) * scale
+	var radius := maxf(15.0, 11.0 * scale) + 18.0 * t * scale
 	beacon.draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(1.0, 0.85, 0.4, 1.0 - t), 3.0 * scale)
-	beacon.draw_circle(Vector2.ZERO, 6.0 * scale, Color(1.0, 0.85, 0.4, 0.9))
+	if camera.zoom.x < 0.65:
+		beacon.draw_circle(Vector2.ZERO, 3.0 * scale, UiTheme.GOLD)
 
 
 func is_overview() -> bool:
@@ -582,11 +607,12 @@ func screen_of_cell(cell: Vector2i) -> Vector2:
 	return get_canvas_transform() * (Vector2(cell * TILE) + Vector2(TILE, TILE) * 0.5)
 
 
-func set_hovered(cell: Vector2i, walk := false) -> void:
-	if cell == _hovered and _walk_preview == walk:
+func set_hovered(cell: Vector2i, walk := false, running := false) -> void:
+	if cell == _hovered and _walk_preview == walk and _run_preview == running:
 		return
 	_hovered = cell
 	_walk_preview = walk
+	_run_preview = running
 	cell_hovered.emit(cell)
 	hover_marker.queue_redraw()
 	if compass.visible:
@@ -601,6 +627,29 @@ func preview_direction(cell: Vector2i, enabled: bool, valid := true) -> void:
 	compass.visible = enabled or state.request.get("kind") == "direction"
 	set_hovered(cell)
 	compass.queue_redraw()
+
+
+var _landmark := Wayfinding.NONE
+var _landmark_goal := Wayfinding.NONE
+
+
+func mark_landmark(cell: Vector2i, destination: Vector2i) -> void:
+	_landmark = cell
+	_landmark_goal = destination
+	hover_marker.queue_redraw()
+
+
+## Frame the feature itself. The walk to a closed door ends one square short.
+func _draw_landmark() -> void:
+	var center := ActorLayer.cell_center(_landmark)
+	var unit := maxf(1.0, 1.0 / camera.zoom.x)
+	var size := maxf(TILE * 0.5, 10.0 * unit)
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		var point := center + corner * size
+		var edge := PackedVector2Array([point - Vector2(corner.x, 0) * size * 0.64, point,
+				point - Vector2(0, corner.y) * size * 0.64])
+		hover_marker.draw_polyline(edge, UiTheme.WELL, 4.0 * unit)
+		hover_marker.draw_polyline(edge, UiTheme.TEAL, 2.0 * unit)
 
 
 var _route_target := Wayfinding.NONE
@@ -704,11 +753,11 @@ func _draw_hover() -> void:
 		if intent.id in ["travel", "approach"]:
 			_draw_walk(intent)
 	var searching: bool = _search_hover or _search_pulse > 0 or intent.get("id") == "search"
-	if can_walk and (state.wayfinding.can_search_many() or searching):
+	if can_walk and (state.wayfinding.can_suggest_search() or searching):
 		_draw_search_marks()
 	if can_walk and searching:
 		_draw_search_area(state.map.hero)
-	elif can_walk and state.wayfinding.can_search_many() and _route_target == Wayfinding.NONE and intent.is_empty():
+	elif can_walk and state.wayfinding.can_suggest_search() and _route_target == Wayfinding.NONE and intent.is_empty():
 		# Keep the same wall outlines when a previewed walk ends. The
 		# pointer can stay over the dock without another motion event.
 		_draw_search_area(state.map.hero, true)
@@ -716,13 +765,19 @@ func _draw_hover() -> void:
 		if _preview_walls and state.wayfinding.stalled:
 			_draw_search_area(_route_target, true)
 		_draw_walk({"destination": _route_target})
+	if can_walk and _overview and _landmark != Wayfinding.NONE:
+		if _route_target == Wayfinding.NONE and intent.is_empty() and _landmark_goal != Wayfinding.NONE:
+			_draw_walk({"destination": _landmark_goal})
+		_draw_landmark()
 	# Keep the cursor visible while crossing gaps in the explored map.
 	var browsing := _overview and GamepadRouter.active and MapModel.in_bounds(_hovered)
 	if not browsing and not state.map.can_point_at(_hovered):
 		return
 	var rect := Rect2(_hovered * TILE, Vector2(TILE, TILE))
 	var color := UiTheme.TEAL if reticle.visible or intent.get("id") == "travel" else UiTheme.GOLD
-	if intent.get("id") in ["attack", "target"]:
+	if intent.get("enemy", false):
+		color = UiTheme.BAD
+	elif intent.get("id") in ["attack", "target"]:
 		color = UiTheme.BAD
 		if intent.get("clear", false):
 			_draw_ray(hover_marker, state.map.hero, _hovered, UiTheme.GOLD)
@@ -744,6 +799,18 @@ func _draw_hover() -> void:
 		var at: Vector2 = rect.position + corner * rect.size
 		var d: Vector2 = Vector2.ONE - corner * 2
 		hover_marker.draw_polyline(PackedVector2Array([at + Vector2(6 * d.x, 0), at, at + Vector2(0, 6 * d.y)]), color, 1.5)
+	if can_walk and _run_preview and _hovered != state.map.hero:
+		# The click picks a direction, not a destination.
+		var step := Vector2(InputRouter.aim_step(_hovered - state.map.hero))
+		var forward := step.normalized()
+		var side := forward.orthogonal() * 4.5
+		var edge := ActorLayer.cell_center(state.map.hero) + step * TILE * 0.5
+		for gap: float in [4.0, 9.0]:
+			var tip := edge + gap * forward
+			var base := tip - forward * 3.8
+			var points := PackedVector2Array([base + side, tip, base - side])
+			hover_marker.draw_polyline(points, Color("081115"), 4.0, true)
+			hover_marker.draw_polyline(points, UiTheme.GOLD, 2.0, true)
 	if intent.get("id") == "push":
 		StairsBadges.draw_push(hover_marker, rect.get_center(), Vector2(_hovered - state.map.hero), TILE)
 
@@ -1022,16 +1089,17 @@ func _draw_compass() -> void:
 		var cell: Vector2i = hero + dir
 		var c := state.map.cell(cell)
 		var interesting: bool = state.map.is_explored(cell) and (str(c.get("actorId", "")) != "" or Terrain.classify(c).kind in [Terrain.Kind.DOOR_CLOSED, Terrain.Kind.DOOR_OPEN])
-		var tip := center + Vector2(dir) * TILE * 0.48
+		# Leave enough room for a marker in the adjacent square.
+		var tip := center + Vector2(dir) * TILE * 0.38
 		var normal := Vector2(dir).normalized()
-		var side := Vector2(-normal.y, normal.x) * 5.0
+		var side := Vector2(-normal.y, normal.x) * 3.5
 		var active: bool = dir == aim
-		var color := UiTheme.TEAL if active else Color(UiTheme.GOLD, 0.46 if pointing else 0.92)
-		var arrow := PackedVector2Array([tip - side, tip + normal * 3.2, tip + side])
-		compass.draw_polyline(arrow, Color("09131a98" if pointing and not active else "09131af2"), 5.0, true)
-		compass.draw_polyline(arrow, color, 2.5, true)
+		# Ivory tips stay visible on the gold stairs and hero ring.
+		var color := UiTheme.TEAL if active else Color(UiTheme.INK, 0.46 if pointing else 1.0)
+		var arrow := PackedVector2Array([tip - side, tip + normal * 2.5, tip + side])
+		compass.draw_polyline(arrow, Color("09131a98" if pointing and not active else "071016"), 4.2, true)
+		compass.draw_polyline(arrow, color, 1.8, true)
 		# In prepared aim, a gold outline on every nearby creature
 		# looks like a selection, including friendly pets.
 		if interesting and not pointing and state.request.get("kind") == "direction":
 			compass.draw_rect(Rect2(cell * TILE, Vector2(TILE, TILE)).grow(-1), Color(UiTheme.GOLD, 0.6), false, 1.5)
-	compass.draw_arc(center, TILE * 0.53, 0, TAU, 32, Color(UiTheme.GOLD, 0.35), 1.0)

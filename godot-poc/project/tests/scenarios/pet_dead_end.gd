@@ -45,6 +45,36 @@ func run() -> void:
 		app.get_node("EndScreen").queue_free()
 	app.settings.seen_tips.erase("secrets")
 	await _resting_pet()
+	session.stop_game()
+	await wait_for_game_end()
+	if app.has_node("EndScreen"):
+		app.get_node("EndScreen").queue_free()
+	await _click_pet()
+
+
+func _click_pet() -> void:
+	await start_fixture("Lyra-Ran-Elf-Fem-Cha", "map/pet-dead-end")
+	await press(KEY_ESCAPE)
+	await settle_camera()
+	var state := game.state
+	var pet := state.map.hero + Vector2i.LEFT
+	var turn := state.status.turn()
+	await hover_cell(pet)
+	var action := CellActions.click_intent(state, pet)
+	if not expect(action.id == "swap" and "Swap places" in game.hud.inspector._intent.text, "the kitten advertises a swap"):
+		return
+	await screenshot("swap-kitten")
+	var stale := action.duplicate()
+	stale.actor = "gone"
+	game.input_router.run_cell_action(pet, stale)
+	await get_tree().process_frame
+	expect(game.input_router.can_use_map_actions() and state.status.turn() == turn, "a stale swap cannot step into another creature")
+	mark()
+	await click_cell(pet)
+	await wait_for_command_prompt()
+	await settle_camera()
+	expect(state.map.hero == pet and state.status.turn() == turn + 1 and not game.dialogs.owns_input(), "clicking the kitten swaps in one turn without opening Talk")
+	await screenshot("swapped")
 
 
 func _resting_pet() -> void:
@@ -60,6 +90,7 @@ func _resting_pet() -> void:
 	expect(state.map.is_explored(rock) and Terrain.classify(state.map.cell(rock)).kind == Terrain.Kind.STONE, "the engine has identified rock at this end")
 	await screenshot("kitten-asleep")
 	expect(ways.passage_pet == end + Vector2i.LEFT and _button("pass-pet") == null, "a sleeping pet cannot swap places")
+	expect(CellActions.click_intent(state, end + Vector2i.LEFT).id == "pet-options", "a sleeping pet opens choices")
 	await hover_cell(rock)
 	expect("Search nearby" in game.hud.inspector._intent.text, "identified rock offers a search")
 	mark()

@@ -41,3 +41,8 @@ func run() -> void:
 		# (After the level banner has faded.)
 		await get_tree().create_timer(2.5).timeout
 		await screenshot(fixture.replace("/", "-"), 0.2)
+		if fixture == "art/monsters-6":
+			for step in [Vector2i.RIGHT, 2 * Vector2i.RIGHT]:
+				var id: String = game.state.map.cell(hero + step).get("actorId", "")
+				var pet: Dictionary = game.world.actors.actors.get(id, {})
+				expect(pet.has("sleep") and pet.sleep.visible and pet.sleep.position.x < 0, "sleep marker clears the kitten and dog faces")

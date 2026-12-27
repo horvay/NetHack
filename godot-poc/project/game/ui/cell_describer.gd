@@ -75,6 +75,8 @@ static func describe(state: GameState, cell: Vector2i) -> Dictionary:
 		title = ItemText.sentence(feature)
 	elif feature != "" and feature.to_lower() != title.to_lower() and (not is_stair or actor != "" or kind in ["object", "item"]):
 		lines.append(ItemText.sentence(feature))
+	elif TerrainLayer.object_style(c) == "distant":
+		lines.append("Move closer to inspect")
 	elif kind in ["object", "item", "corpse", "statue", "boulder", "trap"]:
 		var ground := str(c.get("backgroundSemanticName", ""))
 		if ground != "" and ground != "stone" and actor == "" and ground.to_lower() != title.to_lower() and not is_stair:

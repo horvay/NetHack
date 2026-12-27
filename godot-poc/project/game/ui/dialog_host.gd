@@ -7,6 +7,8 @@ extends CanvasLayer
 ## "press a key" waits are non-modal hint banners: the map stays clickable
 ## and classic keys keep flowing to NetHack.
 
+enum GroundMode { PICK_UP, MANAGE, LIGHTEN_LOAD }
+
 var screen: GameScreen
 var root: Control
 var active: Control
@@ -84,6 +86,10 @@ func confirm_action(action: Dictionary, run: Callable) -> void:
 		return
 	# A second Yes button (in a different place) adds no protection.
 	# If NetHack itself will ask, leave the decision to that prompt.
+	# A blind hero can touch a fatal corpse before getting the question.
+	if action.get("id") == "eat-floor" and not screen.state.map.blind:
+		run.call()
+		return
 	if action.get("id") == "step" and action.has("trap") and screen.state.request.get("confirms_trap", false) \
 			and not screen.state.status.active_conditions().any(func(c: Dictionary) -> bool: return c.id in ["conf", "stun"]):
 		# The native check in avoid_trap_andor_region covers known
@@ -106,8 +112,11 @@ func confirm_action(action: Dictionary, run: Callable) -> void:
 		"step", "descend-shaft":
 			if action.get("trap") in Terrain.SHAFTS:
 				detail = QuestionDialog.FALL_RISK
-		"eat", "eat-floor":
-			detail = "Some foods can harm your hero."
+		"eat":
+			subject = " " + str(action.get("food", ""))
+			detail = str(action.get("food_warning", "Some foods can harm your hero."))
+		"eat-floor":
+			detail = "You can’t see. Touching some corpses can turn you to stone."
 		"puton":
 			label = "Put on"
 			subject = " this amulet"
@@ -405,7 +414,13 @@ func _on_request(request: Dictionary) -> void:
 					var ammo := ItemText.equipped(screen.state, 0x200)
 					if not ammo.is_empty():
 						var remaining := "%d left" % int(ammo.get("quantity", 1))
-						var shot := "Fire one" if screen.input_router.single_shot else "Fire"
+						var single := screen.input_router.single_shot
+						var shot := "Fire one" if single else "Fire"
+						if ItemActions.may_fire_several(ammo):
+							if not single:
+								shot = "May fire several"
+							var change := "Volley" if single else "Fire one"
+							chips.push_front([change, screen.input_router.change_shot_limit, change + "  X", 86])
 						hint = "%s  ·  %s  ·  Click a target" % [shot, remaining]
 						pad = "%s  ·  %s  ·  Stick or D-pad" % [shot, remaining]
 				_show_banner(hint, chips, pad)
@@ -590,12 +605,21 @@ func _show_banner(text: String, chips: Array = [], pad_text := "") -> void:
 		button.set_meta("pad", chip[2] if chip.size() >= 3 else chip[0])
 		button.focus_mode = Control.FOCUS_NONE
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		button.custom_minimum_size = Vector2(0, 36)
+		# Keep the neighboring Ceiling button out from under a second
+		# click when Fire one changes to the shorter Volley label.
+		button.custom_minimum_size = Vector2(chip[3] if chip.size() > 3 else 0, 36)
 		button.add_theme_font_size_override("font_size", 17)
 		if chip[1] is Callable or chip[1] != char(27):
 			UiTheme.accent_button(button, UiTheme.TEAL)
 		button.pressed.connect(_answer_banner.bind(chip[1], active_request))
 		banner_chips.add_child(button)
+		if chips.size() == 4:
+			# Room for controller hints beside all four actions at large scale.
+			for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+				var style := button.get_theme_stylebox(state).duplicate() as StyleBox
+				style.content_margin_left = 8
+				style.content_margin_right = 8
+				button.add_theme_stylebox_override(state, style)
 	banner.visible = true
 	relabel_banner()
 	banner.modulate.a = 0.0
@@ -706,8 +730,14 @@ func open_panel(name: String) -> void:
 			var menu := GameMenu.new()
 			menu.setup(screen)
 			panel = menu
-		"inventory":
+		"inventory", "food", "healing":
 			var inventory := InventoryScreen.new()
+			if name == "food":
+				inventory.category = "food"
+			if name == "healing" or (name == "inventory" and screen.state.status.low_health()):
+				inventory.selected = ItemActions.supply(screen.state, "healing")
+			if name == "food" or (inventory.selected.is_empty() and screen.state.status.hunger() in ["Hungry", "Weak", "Fainting"]):
+				inventory.selected = ItemActions.supply(screen.state, "food")
 			inventory.setup(screen)
 			panel = inventory
 		"equipment":
@@ -911,7 +941,8 @@ func open_container(chosen: Dictionary = {}, from_menu := false) -> ContainerScr
 ## The floor-and-pack screen for the pile under the hero. NetHack's own
 ## pickup menu instead when the pile isn't known, or holds shop goods
 ## (the direct transfer refuses those).
-func open_ground(for_drop := false) -> void:
+func open_ground(mode := GroundMode.PICK_UP) -> void:
+	var for_drop := mode != GroundMode.PICK_UP
 	var items: Array = screen.state.map.pile(screen.state.map.hero)
 	var shop := items.any(func(i: Dictionary) -> bool:
 		var text := str(i.get("displayName", "")).to_lower()
@@ -922,7 +953,7 @@ func open_ground(for_drop := false) -> void:
 		screen.input_router.send_command("D" if for_drop else ",")
 		return
 	var view := ContainerScreen.new()
-	view.setup_ground(screen)
+	view.setup_ground(screen, mode == GroundMode.LIGHTEN_LOAD)
 	# The screen lists the pile: the corner peek would only repeat it.
 	screen.hud.pile_peek._hide()
 	_show(view)

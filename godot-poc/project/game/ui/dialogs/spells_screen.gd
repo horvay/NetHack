@@ -25,7 +25,7 @@ const EFFECTS := {
 	"sleep": "Put a target to sleep", "finger of death": "Lethal ray",
 	"light": "Light the area", "detect monsters": "Reveal creatures",
 	"healing": "Restore Health", "knock": "Unlock doors and boxes",
-	"force bolt": "Strike a target or break a door", "confuse monster": "Confuse with a touch",
+	"force bolt": "Strike a foe or break doors and boulders", "confuse monster": "Confuse with a touch",
 	"cure blindness": "Restore sight", "drain life": "Drain a living target",
 	"slow monster": "Slow a creature", "wizard lock": "Seal a doorway or box",
 	"create monster": "Summon a creature", "detect food": "Locate food",

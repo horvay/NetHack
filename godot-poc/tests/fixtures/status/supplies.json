@@ -1,0 +1,25 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "status/supplies",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current", "nutrition": 90, "hp": 3, "maxHp": 16 },
+  "level": {
+    "safeAreaAroundHero": 8, "lit": true, "suppressAdjacentMonsters": true, "pet": "none",
+    "map": {
+      "topLeft": { "dx": -4, "dy": -2 },
+      "rows": ["---------", "|.......|", "|.<.@...|", "|......>|", "---------"]
+    }
+  },
+  "ground": [
+    { "at": "hero", "object": { "typeId": "CORPSE", "corpseMonsterTypeId": "JACKAL" } }
+  ],
+  "monsters": [],
+  "inventory": [
+    { "typeId": "LONG_SWORD", "identityKnown": true, "equipped": "wielded" },
+    { "typeId": "POT_SPEED", "identityKnown": false },
+    { "typeId": "POT_HEALING", "identityKnown": true, "beatitude": "blessed", "beatitudeKnown": true },
+    { "typeId": "CORPSE", "corpseMonsterTypeId": "NEWT" },
+    { "typeId": "FOOD_RATION", "identityKnown": true, "quantity": 3, "beatitude": "uncursed", "beatitudeKnown": true }
+  ],
+  "expectedPublicFacts": { "status": ["Hungry"], "inventoryRows": ["food rations", "potion of healing", "newt corpse"], "groundRows": ["jackal corpse"] }
+}

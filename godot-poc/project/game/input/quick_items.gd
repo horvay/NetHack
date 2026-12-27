@@ -103,7 +103,10 @@ func _at_prompt(request: Dictionary) -> void:
 						ids[i] = saved[i]
 		else:
 			# A few useful, familiar items to start. Leave room for the player.
-			for role in ["food", "alternate", "quiver", "tool", "wand"]:
+			var meal := ItemActions.supply(state, "food")
+			if not meal.is_empty() and not ItemText.is_worn(meal):
+				ids[0] = int(meal.objectId)
+			for role in ["alternate", "quiver", "tool", "wand"]:
 				for item in state.inventory:
 					var id := int(item.get("objectId", 0))
 					if id <= 0 or ids.has(id):

@@ -151,14 +151,18 @@ func _process(delta: float) -> void:
 	if not get_window().has_focus() or not screen.input_router.can_use_map_actions() or screen.dialogs.owns_input() \
 			or screen.dialogs.banner.visible or screen.danger.panel.visible \
 			or screen.status_announcer.has_notice() or screen.world.away_from_hero() \
-			or get_viewport().gui_is_dragging() or state.map.blind or state.wayfinding.threatened \
+			or get_viewport().gui_is_dragging() or state.map.blind or state.wayfinding.search_blocked \
 			or state.status.active_conditions().any(func(c: Dictionary) -> bool: return c.id in ["hallu", "conf", "stun"] or c.deadly):
 		_pause = 0.0
 		visible = false
 		return
 	if _active != "":
-		if _active == "secrets" and state.wayfinding.at_passage_end() and state.wayfinding.least_searched_at(state.map.hero) >= 10:
-			_hint.text = "Try a room wall next. You can always come back."
+		if _active == "secrets":
+			var attempts := state.wayfinding.least_searched_at(state.map.hero)
+			if state.wayfinding.at_passage_end() and attempts >= 10:
+				_hint.text = "Try a room wall next. You can always come back."
+			elif attempts >= Wayfinding.SUGGEST_ALTERNATIVE_AFTER and not state.wayfinding.at_passage_end():
+				_hint.text = "Marks count tries. A door can still be hidden."
 		visible = true
 		return
 	if doorway:

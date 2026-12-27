@@ -1,0 +1,18 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "map/mold-room",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 10, "lit": true, "suppressAdjacentMonsters": true, "pet": "none",
+    "map": {
+      "topLeft": { "dx": -3, "dy": -1 },
+      "rows": ["----------   ", "|..<.....|---", "|........|..|", "|........|.>|", "|........|..|", "---------|---"]
+    },
+    "terrain": [{ "at": { "dx": 6, "dy": 2 }, "type": "door-secret" }]
+  },
+  "ground": [],
+  "monsters": [{ "typeId": "GREEN_MOLD", "at": { "dx": 4, "dy": 2 }, "attitude": "hostile" }],
+  "inventory": [],
+  "expectedPublicFacts": { "mapAffordances": ["up stairs", "green mold", "no visible exit"] }
+}

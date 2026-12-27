@@ -11,8 +11,13 @@ func run() -> void:
 	await settle_camera()
 	var state := game.state
 	var origin := state.map.hero + Vector2i.LEFT * 2
+	var target := origin + Vector2i.LEFT
+	await hover_cell(target)
+	var card := game.hud.inspector
+	expect("Move closer" in card._intent.text and card._route.size() == 2 and card._route[-1] == origin, "preview a clear walk beside the enemy")
+	await screenshot("approach")
 	mark()
-	await click_cell(origin)
+	await click_cell(target)
 	await wait_for_command_prompt()
 	await get_tree().create_timer(0.55).timeout
 	if not expect(state.map.hero == origin and state.status.turn() == 3, "native travel stops beside the sleeping monster"):

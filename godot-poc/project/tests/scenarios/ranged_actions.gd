@@ -143,6 +143,9 @@ func _single_shot() -> void:
 	if not expect(menu != null, "an aimed shot opens the choices at large scale"):
 		return
 	var one := _button(menu, "fire-one-target")
+	var tile := WorldView.TILE * game.world.camera.zoom
+	var down := Rect2(game.world.screen_of_cell(hero + Vector2i(6, 2)) - tile * 0.5, tile)
+	expect(not menu._panel.get_global_rect().intersects(down), "the compact attack menu leaves the stairs in view")
 	await screenshot("one-arrow")
 	if not expect(one != null and one.is_visible_in_tree(), "a targeted single shot is a direct choice"):
 		return

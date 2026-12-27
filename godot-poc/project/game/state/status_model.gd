@@ -106,6 +106,11 @@ func title() -> String:
 	return text(Field.TITLE)
 
 
+## Share the HUD's existing warning threshold with the pack shortcut.
+func low_health() -> bool:
+	return hp() > 0 and number(Field.HPMAX) > 0 and (hp() < 5 or hp() * 7 < hp_max())
+
+
 func hunger() -> String:
 	return text(Field.HUNGER)
 

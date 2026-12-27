@@ -21,6 +21,7 @@ var _load_label: Label
 var _amounts := {}
 var _can_split := false
 var _instructions := ""
+var _start_in_pack := false
 var _row_focus: VBoxContainer
 var _row_index := 0
 var _row_capacity := 5
@@ -45,7 +46,8 @@ var _take_all_button: Button
 
 
 ## The floor under the hero and the pack (Electron's ground-items panel).
-func setup_ground(game_screen: GameScreen) -> void:
+func setup_ground(game_screen: GameScreen, lighten_load := false) -> void:
+	_start_in_pack = lighten_load
 	source = "ground"
 	OUT = "ground-to-inventory"
 	IN = "inventory-to-ground"
@@ -68,7 +70,7 @@ func setup(game_screen: GameScreen, p_container: Dictionary, snapshot: Dictionar
 	_row_capacity = clampi(snapshot.get("items", []).size() + screen.state.inventory.size(), 5, 9)
 	var name := str(container.get("displayName", "container"))
 	var heading := "Pick up and drop" if source == "ground" else name.substr(0, 1).to_upper() + name.substr(1)
-	set_title(heading)
+	set_title("Drop from your pack" if _start_in_pack else heading)
 	# Older cores only understand whole stacks and silently ignore extra
 	# fields. Offer counts only when the snapshot advertises support.
 	_can_split = source == "ground" or snapshot.get("supportsItemCounts", false)
@@ -120,7 +122,7 @@ func _ready() -> void:
 	if pad:
 		pad.pad_mode_changed.connect(func(_pad: bool) -> void: _focus_hints(get_viewport().gui_get_focus_owner()))
 	if GamepadRouter.active:
-		_row_focus = _left
+		_row_focus = _right if _start_in_pack else _left
 	_focus_hints(null)
 
 
@@ -271,7 +273,13 @@ func _render_now() -> void:
 	_refresh_actions()
 	# The native turn rebuilds all rows. Stay in the same pane so the
 	# next press can never send the item straight back.
-	if GamepadRouter.active and _row_focus and not _busy and is_visible_in_tree():
+	if _start_in_pack:
+		# Focus the pack once. No check mark or transfer until the player
+		# picks a stack. An empty pack keeps Close as the safe choice.
+		_start_in_pack = false
+		if not offered.is_empty() and is_visible_in_tree():
+			_right.get_child(0).grab_focus()
+	elif GamepadRouter.active and _row_focus and not _busy and is_visible_in_tree():
 		var row := _row_focus.get_child(mini(_row_index, _row_focus.get_child_count() - 1))
 		if row is ItemRow:
 			row.grab_focus()

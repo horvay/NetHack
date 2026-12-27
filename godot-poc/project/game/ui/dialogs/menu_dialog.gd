@@ -432,7 +432,7 @@ func _build_magic(magic: Dictionary, items: Array) -> void:
 		var detail := HBoxContainer.new()
 		detail.add_theme_constant_override("separation", 12)
 		detail.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-		detail.offset_left = -360
+		detail.offset_left = -440 if magic.kind == "spell" else -360
 		detail.offset_right = -14
 		detail.offset_top = -14
 		detail.offset_bottom = 14
@@ -444,7 +444,7 @@ func _build_magic(magic: Dictionary, items: Array) -> void:
 			_magic_label(detail, "Level %d" % int(row_data.get("level", 0)), UiTheme.INK_DIM)
 			_magic_label(detail, "%d Pw" % int(row_data.get("pwCost", 0)), UiTheme.ENERGY.lightened(0.3))
 			var fail := int(row_data.get("failure", 0))
-			_magic_label(detail, "%d%% fail" % fail, UiTheme.GOOD if fail < 25 else (UiTheme.WARN if fail < 60 else UiTheme.BAD))
+			_magic_label(detail, "%d%% casting failure" % fail, UiTheme.GOOD if fail < 25 else (UiTheme.WARN if fail < 60 else UiTheme.BAD))
 			_magic_label(detail, "memory " + str(row_data.get("status", "")), UiTheme.INK_FAINT)
 		else:
 			row.setup_plain(selector, ItemText.sentence(str(row_data.get("name", ""))))

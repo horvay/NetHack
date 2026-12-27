@@ -25,6 +25,7 @@ var _ring_texture: Texture2D
 ## not only by green versus blue.
 var _pet_ring_texture: Texture2D
 var _peaceful_ring_texture: Texture2D
+var _sleep_left: Dictionary[Texture2D, bool] = {}
 var _time := 0.0
 
 
@@ -108,16 +109,35 @@ func sync(entering_level := false) -> void:
 ## remove it even if waking up didn't change the actor's glyph.
 func _show_sleep(entry: Dictionary, asleep: bool) -> void:
 	if asleep and not entry.has("sleep"):
-		var mark := UiTheme.caption("Z", Color("c2daff"), 12)
+		var mark := UiTheme.caption("Z", Color("c2daff"), 10)
 		mark.add_theme_font_override("font", UiTheme.bold_font())
 		mark.add_theme_constant_override("outline_size", 4)
 		mark.add_theme_color_override("font_outline_color", Color("0b1021"))
+		# Aiming chevrons can reach the square just below the hero.
+		mark.z_index = 3
 		entry.node.add_child(mark)
 		entry.sleep = mark
 	if entry.has("sleep"):
 		entry.sleep.visible = asleep
-		# Keep the mark toward the back of a sleeping animal's head.
-		entry.sleep.position = Vector2(5 if entry.sprite.flip_h else -12, -15)
+		if asleep:
+			var sprite: Sprite2D = entry.sprite
+			var left := _clearer_corner(sprite.texture) != sprite.flip_h
+			entry.sleep.position = Vector2(-14 if left else 8, -16)
+
+
+## Some animals face right in the source art, others left. Put the Z in
+## the corner with less opaque art, once per texture, then mirror it.
+func _clearer_corner(texture: Texture2D) -> bool:
+	if not texture or texture.get_size() != Vector2(TILE, TILE):
+		return false
+	if not _sleep_left.has(texture):
+		var art := texture.get_image()
+		var balance := 0
+		for y in range(3, 12):
+			for x in range(1, 10):
+				balance += int(art.get_pixel(TILE - 1 - x, y).a > 0.5) - int(art.get_pixel(x, y).a > 0.5)
+		_sleep_left[texture] = balance > 0
+	return _sleep_left[texture]
 
 
 func _spawn(id: String, cell: Vector2i, asset: String, map_cell: Dictionary) -> void:

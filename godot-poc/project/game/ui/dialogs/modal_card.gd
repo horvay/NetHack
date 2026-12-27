@@ -103,8 +103,8 @@ func avoid_target(screen: GameScreen, target: Vector2i, color := UiTheme.WARN) -
 	dim.draw.connect(func() -> void:
 		var size_on_map := screen.world.camera.zoom * WorldView.TILE
 		var rect := Rect2(screen.world.screen_of_cell(target) - size_on_map * 0.5, size_on_map)
-		dim.draw_rect(rect.grow(-2), Color("11131ccc"), false, 5.0)
-		dim.draw_rect(rect.grow(-2), color, false, 2.5))
+		dim.draw_rect(rect, Color("11131ccc"), false, 5.0)
+		dim.draw_rect(rect, color, false, 2.5))
 	dim.queue_redraw()
 	# The title initially wraps at width zero. Measure once the
 	# container has laid out the card, and again if its height changes.

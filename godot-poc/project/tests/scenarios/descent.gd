@@ -95,6 +95,7 @@ func run() -> void:
 	# The mouse wheel over the message feed scrolls back through recent
 	# messages (no modal); a new message returns it to the newest.
 	var feed := game.hud.feed
+	expect(feed.is_visible_in_tree() and game.world.is_overview(), "a wide overview leaves the messages accessible")
 	var said := MessageFeed._groups(game.state.messages.recent(MessageFeed.BACK_LIMIT))
 	note("%d message lines so far" % said.size())
 	if expect(said.size() > MessageFeed.VISIBLE, "enough messages to scroll back"):

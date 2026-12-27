@@ -75,8 +75,15 @@ func show_cell(cell: Vector2i, screen_position: Vector2) -> void:
 		var resolver := TileResolver.shared()
 		var known := screen.state.map.is_explored(cell)
 		var data := screen.state.map.cell(cell) if known else {}
-		var has_icon := str(data.get("actorId", "")) != "" or str(data.get("semanticKind", "")) in ["monster", "object", "item", "pet"]
-		_icon.texture = resolver.texture(resolver.asset_for_cell(data, screen.state.character)) if has_icon else null
+		var has_icon := str(data.get("actorId", "")) != "" or str(data.get("semanticKind", "")) in ["monster", "object", "item", "pet", "corpse", "statue"]
+		var hero: bool = data.get("actorId", "") == "hero" and resolver.hero_form_asset(data) == ""
+		_icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if hero else CanvasItem.TEXTURE_FILTER_NEAREST
+		if hero:
+			# The old role tile can show a weapon that's no longer worn.
+			var id := resolver.player_avatar_id(screen.state.character)
+			_icon.texture = HeroPortrait.bust(id, resolver.portrait(id))
+		else:
+			_icon.texture = resolver.object_texture(resolver.asset_for_cell(data, screen.state.character), TerrainLayer.object_style(data)) if has_icon else null
 		_icon.visible = _icon.texture != null
 		for child in lines.get_children():
 			lines.remove_child(child)
@@ -148,8 +155,20 @@ func _show_intent(cell: Vector2i) -> void:
 			color = UiTheme.WARN
 	elif kind == "map_target":
 		label = "Choose this square"
-	elif delta != Vector2i.ZERO and router.move_mode == "run":
-		label = "Run " + router._direction_words(state.direction_key(InputRouter.aim_step(delta)))
+	elif delta != Vector2i.ZERO and router.running():
+		var step := InputRouter.aim_step(delta)
+		# Keep the inspector clear of the direction the player is choosing.
+		for distance in range(1, 6):
+			_route.append(state.map.hero + step * distance)
+		label = ("Long run " if router.move_mode == "run" else "Run ") + router._direction_words(state.direction_key(step))
+		_hint.text = "Stops at forks and bends" if router.move_mode == "rush" else "Can pass side paths"
+		var rock := CellActions.run_obstacle(state, step)
+		if rock == state.map.hero + step:
+			label = "Boulder options"
+			_hint.text = "Choose before pushing"
+		elif rock != Wayfinding.NONE:
+			_hint.text = "Stop before the boulder"
+		_hint.visible = true
 		color = UiTheme.GOLD
 	elif delta != Vector2i.ZERO and router.move_mode == "fight":
 		if maxi(absi(delta.x), absi(delta.y)) == 1:
@@ -161,14 +180,18 @@ func _show_intent(cell: Vector2i) -> void:
 	else:
 		var intent := CellActions.click_intent(state, cell)
 		label = str(intent.label)
-		_push = intent.id == "push"
+		_push = intent.id in ["push", "boulder-options"]
 		if intent.id in ["travel", "approach"]:
 			_route = state.wayfinding.path_to(intent.get("destination", cell))
 			var steps := _route.size()
 			if steps > 1:
 				label += "  ·  %d steps" % steps
-			elif steps == 0 and intent.id == "travel" and label == "Walk here":
-				label = "Travel here"
+			elif steps == 0 and intent.id == "travel":
+				# The engine can still try a longer route through unknown
+				# terrain. Do not suggest that this is just a single step.
+				label = "Travel" if label == "Walk here" else label
+				label += "  ·  Route unknown"
+				color = UiTheme.WARN
 		if intent.id in ["trap-options", "look", "approach"] and state.wayfinding.traps.has(cell):
 			color = UiTheme.WARN
 			_hint.visible = false
@@ -178,11 +201,13 @@ func _show_intent(cell: Vector2i) -> void:
 		elif intent.id in ["step", "travel"] and CellActions.follow_passage(state, cell).get("can_run", false):
 			_hint.text = "Right-click · Run options"
 		elif intent.get("pickup_after", false):
-			_hint.text = "Pick up after travel"
+			_hint.text = "Pick up separately"
 		elif intent.id == "target":
 			if intent.clear:
 				label += " " + str(CellActions.ARROWS[delta.sign()])
 			_hint.text = intent.obstacle if not intent.clear else "Fire or approach" if delta.abs().length_squared() > 2 else "Fire or strike"
+		elif intent.get("enemy", false):
+			color = UiTheme.BAD
 		elif intent.id == "attack":
 			color = UiTheme.BAD
 		elif intent.id == "feel":
@@ -202,6 +227,8 @@ func _show_intent(cell: Vector2i) -> void:
 				label += "  ·  1 turn"
 		elif intent.id == "here":
 			_hint.visible = false
+			if GamepadRouter.active:
+				label = screen.hud.action_bar.map_primary().get("label", label)
 	if GamepadRouter.active and screen.world.is_overview() and kind == "command":
 		if Motion.key_hints():
 			label = "A  " + label
@@ -228,7 +255,10 @@ func _place() -> void:
 		# Leave the square beyond the rock visible, even if it is dark.
 		hero_rect = hero_rect.merge(Rect2(2 * target - hero, Vector2.ZERO).grow(half))
 	var panels: Array[Rect2] = []
-	for panel: Control in [hud.hero_card, hud.minimap, hud.exploration_tip, hud.pile_peek, hud.action_bar._rail]:
+	var action := screen.feedback.action_rect()
+	if action.has_area():
+		panels.append(action.grow(8))
+	for panel: Control in [hud.hero_card, hud.minimap, hud.exploration_tip, hud.pile_peek, hud.action_bar._rail, screen.dialogs.banner, screen.danger.panel]:
 		if is_instance_valid(panel) and panel.visible:
 			panels.append(panel.get_global_rect().grow(8))
 	# Prefer empty ground to hiding another creature or a way out.
@@ -253,6 +283,16 @@ func _place() -> void:
 		above if target.y < hero.y else below, below if target.y < hero.y else above,
 		left if target.x >= hero.x else right,
 		Vector2(hero_rect.end.x + 12, right.y), Vector2(hero_rect.position.x - 12 - size.x, right.y)]
+	if screen.world.is_overview():
+		# A small room often fits wholly beside the inspector. Prefer
+		# that empty margin to covering stairs or a nearby trap.
+		var bounds := screen.world.explored_bounds()
+		var lo := screen.world.screen_of_cell(bounds.position).x - gap
+		var hi := screen.world.screen_of_cell(bounds.end - Vector2i.ONE).x + gap
+		if hi - target.x <= 8 * half:
+			candidates.append(Vector2(hi, right.y))
+		if target.x - lo <= 8 * half:
+			candidates.append(Vector2(lo - size.x, right.y))
 	var limit := (get_viewport_rect().size - size - Vector2(10, 126)).max(Vector2(10, 10))
 	var best := 2147483647
 	for candidate: Vector2 in candidates:

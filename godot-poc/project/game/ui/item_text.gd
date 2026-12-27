@@ -155,6 +155,9 @@ static func icon(item: Dictionary, state: GameState) -> Texture2D:
 		"semanticKnown": item.get("semanticKnown", true),
 		"semanticAppearance": item.get("semanticAppearance", ""),
 	}
+	var style := TerrainLayer.object_style(item)
+	if style != "plain":
+		cell.semanticKind = style
 	if glyph_char == "(".unicode_at(0):
 		cell["displayName"] = display_name(item)
 	if item.has("cmapIndex"):
@@ -163,9 +166,7 @@ static func icon(item: Dictionary, state: GameState) -> Texture2D:
 	var id := resolver.asset_for_cell(cell, state.character if state else {})
 	if id == "unexplored-stone":
 		return null
-	if cell.semanticKind in ["object", "item", "statue"] and TerrainLayer.object_style(item) == "statue":
-		return resolver.statue_texture(id)
-	return resolver.texture(id)
+	return resolver.object_texture(id, style)
 
 
 ## Where an item is on the hero, from NetHack's worn bits (and its own words

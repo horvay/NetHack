@@ -1,0 +1,25 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "map/landmarks",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 9, "lit": true, "suppressAdjacentMonsters": true, "pet": "none",
+    "map": {
+      "topLeft": { "dx": -5, "dy": -3 },
+      "rows": [
+        "-----+-------    ",
+        "|...........|    ",
+        "|...........|    ",
+        "|.<..@....>./##: ",
+        "|...........|  : ",
+        "|...........|  : ",
+        "---+---------    "
+      ]
+    }
+  },
+  "ground": [],
+  "inventory": [],
+  "monsters": [],
+  "expectedPublicFacts": { "mapAffordances": ["stairs up", "stairs down", "two closed doors", "passage"] }
+}

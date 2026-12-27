@@ -134,7 +134,10 @@ func send_map_click(cell: Vector2i) -> void:
 		state.wayfinding.begin_action()
 		var delta := cell - state.map.hero
 		state.last_direction = delta if delta in GameState.DIRECTION_ORDER else Vector2i.ZERO
-		hud.exploration_tip.note_step(delta)
+		if maxi(absi(delta.x), absi(delta.y)) > 1:
+			feedback.note_travel(cell)
+		else:
+			hud.exploration_tip.note_step(delta)
 		state.answer_pending = true
 	elif state.request.get("kind") == "map_target":
 		state.note_target(cell)
@@ -154,7 +157,7 @@ func _note_command(text: String, rest_turns: int) -> void:
 	else:
 		# The bounded passage button sends g<count><direction>.
 		# The prefix also requests a key before the count is read.
-		if keys.begins_with("g") and keys.length() > 2 and keys[1].is_valid_int():
+		if keys.length() > 2 and keys[0] in ["g", "G"] and keys[1].is_valid_int():
 			keys = keys.substr(1)
 		keys = keys.lstrip("0123456789")
 	# get_count asks for a command after each digit, even when the

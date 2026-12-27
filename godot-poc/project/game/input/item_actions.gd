@@ -126,7 +126,10 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 		"armor":
 			add.call("wear", "Wear", "W" + sel, "", {"equipment": {"action": "wearArmor"}})
 		"food":
-			add.call("eat", "Open and eat" if text.contains("tin") else "Eat", "e" + sel, "caution" if _risky_food(text) else "")
+			var warning := food_warning(state, text)
+			var tin := str(item.get("semanticName", "")) == "tin" or ItemText.card_name(item).to_lower().begins_with("tin ")
+			add.call("eat", "Open and eat" if tin else "Eat", "e" + sel, "caution" if warning != "" else "",
+					{"food": ItemText.card_name(item), "food_warning": warning})
 		"potion":
 			add.call("quaff", "Drink", "q" + sel)
 			add.call("throw", "Throw…", "t" + sel)
@@ -226,8 +229,35 @@ static func _is_missile(text: String) -> bool:
 	return false
 
 
-static func _risky_food(text: String) -> bool:
-	return text.contains("corpse") or text.contains("egg") or text.contains("glob")
+## Jump to familiar provisions or an identified healing potion. Never
+## rank a bottle by its hidden identity or a name given by the player.
+static func supply(state: GameState, kind: String) -> Dictionary:
+	for item in state.inventory:
+		if item.get("semanticKnown") != true or ItemText.unpaid(item) or ItemText.beatitude(item) == "cursed":
+			continue
+		var name := str(item.get("semanticName", ""))
+		if kind == "healing" and item.get("publicClass") == "potion" and name in ["healing", "extra healing", "full healing"]:
+			return item
+		if kind == "food" and item.get("publicClass") == "food" and name in ["food ration", "cram ration", "K-ration", "C-ration", "lembas wafer", "apple", "orange", "carrot", "pear", "banana", "melon", "pancake", "cream pie", "fortune cookie"]:
+			return item
+	return {}
+
+
+## Shared by the native floor question and the pack. Only use what the
+## player sees, without predicting the actual effects of this meal.
+static func food_warning(state: GameState, text: String) -> String:
+	if state != null and state.status.hunger() == "Satiated":
+		return "You’re already full. Eating more can make you choke."
+	text = text.to_lower().get_slice(" named ", 0).get_slice(" called ", 0)
+	if "corpse" in text:
+		return "The meat may be poisonous or spoiled."
+	if "egg" in text:
+		return "Old eggs can make you sick."
+	if "glob" in text:
+		return "Eating a glob can be dangerous."
+	if "cursed " in text and not "uncursed " in text:
+		return "This food is cursed."
+	return ""
 
 
 static func _is_rubbable(text: String) -> bool:

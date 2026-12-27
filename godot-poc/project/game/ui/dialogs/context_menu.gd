@@ -190,10 +190,9 @@ func _draw() -> void:
 	# the chosen square outlined until the player makes a choice.
 	var size_on_map := screen.world.camera.zoom * WorldView.TILE
 	var rect := Rect2(screen.world.screen_of_cell(cell) - size_on_map * 0.5, size_on_map)
-	# Leave the hero's item and stair badges inside the outline.
-	var border := rect if cell == screen.state.map.hero else rect.grow(-2)
-	draw_rect(border, Color("11131ccc"), false, 4.0)
-	draw_rect(border, UiTheme.GOLD, false, 2.0)
+	# Keep the outline outside sleep, item and trap markers.
+	draw_rect(rect, Color("11131ccc"), false, 4.0)
+	draw_rect(rect, UiTheme.GOLD, false, 2.0)
 	if _preview_push:
 		StairsBadges.draw_push(self, rect.get_center(), _push, size_on_map.x)
 	if _clear_shot:
@@ -210,7 +209,10 @@ func _place() -> void:
 	queue_redraw()
 	var view := get_viewport_rect().size
 	var height := _list.get_combined_minimum_size().y
-	_scroll.custom_minimum_size = Vector2(346, height)
+	# A short attack menu can fit beside the firing lane and a
+	# nearby stair even at maximum UI scale.
+	var width := clampf(floorf(view.x * 0.28), 300.0, 346.0) if _clear_shot else 346.0
+	_scroll.custom_minimum_size = Vector2(width, height)
 	_panel.reset_size()
 	var gap := 16.0 * screen.world.camera.zoom.x + 10.0
 	# Favor the side away from the hero. Where the pointer is close to
@@ -237,7 +239,7 @@ func _place() -> void:
 	if x < 12 and right > limit:
 		x = outer_right if outer_right <= limit else outer_left
 	x = clampf(x, 12.0, limit)
-	if cell != screen.state.map.hero and screen.state.map.cell(cell).get("actorId", "") != "":
+	if cell != screen.state.map.hero and (screen.state.map.cell(cell).get("actorId", "") != "" or screen.state.wayfinding.passages.has(cell)):
 		# Give another creature or a staircase in the same lane a little
 		# more room, without changing sides or moving over the target.
 		var edge := x
@@ -283,7 +285,7 @@ func _actors_covered(x: float, gap: float) -> int:
 func _clear_square(x: float, square: Vector2i, side: float, gap: float) -> float:
 	var point := screen.world.screen_of_cell(square)
 	var near := x if side > 0 else x + _panel.size.x
-	if absf(point.y - _at.y) < _panel.size.y and absf(point.x - near) <= 3.0 * gap:
+	if absf(point.y - _at.y) < _panel.size.y and absf(point.x - near) <= 4.0 * gap:
 		var distance := (point.x - near) * side + gap
 		if distance > 0:
 			return x + distance * side

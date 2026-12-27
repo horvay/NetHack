@@ -74,7 +74,7 @@ func run() -> void:
 	await screenshot("repeat-here")
 	if not ways.doors.has(end):
 		expect(ways.searched.get(end, 0) == 3 and ways.stalled, "three searches marked beside the wall")
-		expect(game.hud.feed._lines[-1].text == "Searched for 3 turns. No luck yet.", "only attempts from this position are grouped")
+		expect(game.hud.feed._lines[-1].text == "Searched 3 turns · Try a new wall", "only this position counts toward the prompt to explore another wall")
 
 
 func _search_once(search: Button) -> void:

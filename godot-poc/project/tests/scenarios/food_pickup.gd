@@ -33,12 +33,18 @@ func run() -> void:
 	expect(food.get_global_rect().has_point(place) and not eat.get_global_rect().has_point(place), "picking up both items uses the same click")
 	var turn := state.status.turn()
 	await click_control(eat)
-	var guard := game.dialogs.blocking_modal() as ConfirmDialog
-	if not expect(guard != null, "eating still has a separate warning"):
+	await get_tree().create_timer(0.4).timeout
+	var guard := game.dialogs.active as QuestionDialog
+	if not expect(guard != null and game.dialogs.blocking_modal() == null, "only the native meal question"):
 		return
+	expect(guard._labels.y == "Eat" and guard._labels.n == "Skip" and guard.default_choice == "n", "skip by default")
+	expect(not guard.body.has_node("FoodRisk"), "a ration needs no general warning")
 	await screenshot("eat-choice")
-	expect(not guard.card.get_global_rect().has_point(game.world.screen_of_cell(target)), "the warning leaves the tile visible")
-	await click_control(guard.footer.get_child(0))
+	expect(not guard.card.get_global_rect().has_point(game.world.screen_of_cell(target)), "the question leaves the tile visible")
+	mark()
+	await press(KEY_ESCAPE)
+	await wait_for_command_prompt()
+	await get_tree().create_timer(0.3).timeout
 	expect(state.status.turn() == turn, "canceling costs nothing")
 	mark()
 	await click_at(place)

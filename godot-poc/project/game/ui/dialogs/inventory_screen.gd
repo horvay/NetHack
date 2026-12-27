@@ -7,7 +7,7 @@ signal closed
 
 const CATEGORIES := [
 	["all", "All"], ["equipped", "Equipped"], ["weapons", "Weapons"], ["armor", "Armor"],
-	["consumables", "Supplies"], ["magic", "Magic"], ["tools", "Tools"], ["gems", "Gems & stones"], ["other", "Other"],
+	["consumables", "Supplies"], ["food", "Food"], ["magic", "Magic"], ["tools", "Tools"], ["gems", "Gems & stones"], ["other", "Other"],
 ]
 
 var screen: GameScreen
@@ -212,7 +212,7 @@ func _build_pack() -> Control:
 	floor_strip.manage_requested.connect(func() -> void:
 		if screen.state.is_waiting_for_command():
 			close()
-			screen.dialogs.open_ground(true))
+			screen.dialogs.open_ground(DialogHost.GroundMode.MANAGE))
 	middle.add_child(floor_strip)
 	return middle
 
@@ -287,7 +287,12 @@ func _check_health() -> void:
 	gear.refresh()
 
 
-func _hint(hover: String) -> void:
+# An inventory opened from a HUD badge can appear directly under a
+# still pointer. Leave the selected item's actions in focus until it moves.
+var _pointer_moved := false
+
+
+func _hint(hover: String, keyboard := false) -> void:
 	if not _status:
 		return
 	var focus := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
@@ -315,7 +320,7 @@ func _hint(hover: String) -> void:
 			line = GamepadRouter.hint("Select an item for %s   ·   Esc to cancel", "A  Pin to %s   ·   B  Cancel") % _quick_name(_pick_quick)
 	if _drag_hint != "":
 		line = _drag_hint
-	if hover != "" and _pick_quick < 0 and not GamepadRouter.active:
+	if hover != "" and (keyboard or _pointer_moved or _drag_hint != "") and _pick_quick < 0 and not GamepadRouter.active:
 		line = hover
 	_status.text = line
 	_status.tooltip_text = line
@@ -387,6 +392,8 @@ func _matches(item: Dictionary, cat: String) -> bool:
 			return cls == "weapon"
 		"armor":
 			return cls == "armor"
+		"food":
+			return cls == "food"
 		"consumables":
 			return cls in ["food", "potion", "scroll"]
 		"magic":
@@ -772,7 +779,11 @@ func _show_detail(item: Dictionary) -> void:
 				_detail.add_child(find)
 				break
 	var rival := _equipped_rival(item)
-	if not rival.is_empty():
+	if not GearComparison.ratings(item).is_empty() and (rival.is_empty() or not GearComparison.ratings(rival).is_empty()):
+		var comparison := GearComparison.new()
+		comparison.setup(item, rival, screen.state)
+		_detail.add_child(comparison)
+	elif not rival.is_empty():
 		_detail.add_child(_paragraph("Equipped now · " + ItemText.display_name(rival)))
 		_detail.add_child(_facts_box(rival))
 	var occupied := GearBoard.slot_of(item)
@@ -886,7 +897,7 @@ static func _unknown_effect(item: Dictionary) -> bool:
 	return item.get("semanticKnown") == false and item.get("publicClass") in ["potion", "scroll", "wand", "amulet", "ring", "spellbook"]
 
 
-func _facts_box(item: Dictionary) -> Control:
+func _facts_box(item: Dictionary, equipped := false) -> Control:
 	var box := HFlowContainer.new()
 	box.add_theme_constant_override("h_separation", 6)
 	box.add_theme_constant_override("v_separation", 6)
@@ -908,6 +919,11 @@ func _facts_box(item: Dictionary) -> Control:
 	if known.has("enchantment"):
 		var e := int(known.enchantment)
 		chips.append(["%s%d enchantment" % ["+" if e >= 0 else "", e], UiTheme.GOOD if e > 0 else (UiTheme.BAD if e < 0 else UiTheme.INK_DIM)])
+	if equipped and item.get("publicClass") == "armor":
+		var ratings := GearComparison.ratings(item)
+		if not ratings.is_empty() and ratings[1] != null:
+			var protection := int(ratings[1])
+			chips.append(["%d protection" % protection, UiTheme.GOOD if protection > 0 else UiTheme.WARN, "Protection"])
 	if known.has("charges"):
 		chips.append(["%d charges" % int(known.charges), UiTheme.ENERGY.lightened(0.3)])
 	for key in ["erosion", "corrosion"]:
@@ -930,7 +946,7 @@ func _facts_box(item: Dictionary) -> Control:
 				label.mouse_default_cursor_shape = Control.CURSOR_HELP
 		elif chip.size() > 2:
 			label.name = chip[2]
-			label.tooltip_text = "A scroll of identify can reveal its effect."
+			label.tooltip_text = "Each point lowers armor class by one." if chip[2] == "Protection" else "A scroll of identify can reveal its effect."
 			label.mouse_filter = Control.MOUSE_FILTER_PASS
 			label.mouse_default_cursor_shape = Control.CURSOR_HELP
 		label.text = chip[0]
@@ -947,7 +963,7 @@ func _facts_box(item: Dictionary) -> Control:
 ## The worn or wielded item this one would replace (same armor slot, or the
 ## wielded weapon for a weapon); {} if none or if the item is itself in use.
 func _equipped_rival(item: Dictionary) -> Dictionary:
-	if ItemText.is_worn(item):
+	if ItemText.is_worn(item) and not (int(item.get("wornMask", 0)) & 0x400):
 		return {}
 	var cls := str(item.get("publicClass", ""))
 	var slot := ArmorSlots.slot_for(item) if cls == "armor" else ""
@@ -1044,7 +1060,7 @@ func _show_slot(slot: String) -> void:
 		row.pressed.connect(_reveal.bind(current))
 		row.set_drag_forwarding(_drag_pack.bind(row, current, slot), Callable(), Callable())
 		_detail.add_child(row)
-		_detail.add_child(_facts_box(current))
+		_detail.add_child(_facts_box(current, true))
 		if slot in ["mainHand", "alternate", "quiver"]:
 			for action in ItemActions.for_item(current, screen.state):
 				if action.id in ["swap", "pair", "unpair", "fire", "fire-one", "ready-ammo"]:
@@ -1456,6 +1472,8 @@ func _close_popup() -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouse:
 		_drag_pointer = event.position
+		if event is InputEventMouseMotion and not event.relative.is_zero_approx():
+			_pointer_moved = true
 	if event is InputEventMouseButton and event.pressed and is_instance_valid(_popup):
 		if not _popup.get_global_rect().has_point(event.position):
 			_close_popup()
@@ -1507,7 +1525,7 @@ func _move_selection(keycode: Key) -> void:
 	index = clampi(index, 0, _slots.size() - 1)
 	_select(_slots[index].item)
 	_slots[index].grab_focus()
-	_hover_item(_slots[index].item)
+	_hint(ItemText.display_name(_slots[index].item), true)
 
 
 func close() -> void:

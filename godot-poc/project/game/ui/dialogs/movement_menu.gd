@@ -10,7 +10,7 @@ var _panel := PanelContainer.new()
 
 const MODES := {
 	"walk": ["Walk", "movement-hint-icon", "Step or travel to a square."],
-	"run": ["Run once", "speed-boots", "Run in a direction until stopped."],
+	"run": ["Long run", "speed-boots", "Follow bends. Can pass side paths."],
 	"fight": ["Fight once", "long-sword", "Strike a neighboring square."],
 }
 

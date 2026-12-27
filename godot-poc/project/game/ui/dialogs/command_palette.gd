@@ -321,7 +321,7 @@ func _run(command: Dictionary) -> void:
 		# A square action runs like the action bar's (containers, travel...).
 		screen.dialogs.confirm_action(command.action, router.run_cell_action.bind(screen.state.map.hero, command.action))
 	elif id in ["pickup", "drop-many"]:
-		screen.dialogs.open_ground(id == "drop-many")
+		screen.dialogs.open_ground(DialogHost.GroundMode.MANAGE if id == "drop-many" else DialogHost.GroundMode.PICK_UP)
 	elif id in ["save", "quit"]:
 		# Use the same NetHack confirmation as the pause menu.
 		router.send_command(str(command["keys"]))

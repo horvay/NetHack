@@ -12,6 +12,7 @@ const IDLE_FADE_AFTER := 9.0
 var state: GameState
 var _idle := 0.0
 var _high_contrast := false
+var _started_walking := false
 var _lines: Array[Label] = []
 var _unidentified_potions := {}
 
@@ -32,10 +33,14 @@ func setup(game_state: GameState) -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	state.message_added.connect(_on_message)
 	state.rested.connect(flash_notice)
+	state.hero_moved.connect(_on_move)
 	state.wayfinding.pet_out_of_sight.connect(func(text: String, actor: String) -> void:
 		flash_notice(text)
 		_notice.set_meta("pet", actor))
 	state.map_changed.connect(func() -> void:
+		if not _lines.is_empty() and _lines[-1].has_meta("route_at") and (
+				_lines[-1].get_meta("route_at") != state.map.hero or not state.wayfinding.can_suggest_search()):
+			_render(false)
 		if is_instance_valid(_notice) and _notice.has_meta("pet") and state.map.actors().has(_notice.get_meta("pet")):
 			_clear_notice())
 	state.request_changed.connect(func(_request: Dictionary) -> void: clear_prompt_hint())
@@ -113,6 +118,15 @@ func scroll_back(step: int) -> void:
 	_render(false)
 
 
+## Keep the greeting in History. Once play starts it can cover a
+## passage or door for a long walk without any newer messages.
+func _on_move(from: Vector2i, _to: Vector2i) -> void:
+	if not _started_walking and from.x > 0:
+		_started_walking = true
+		if back == 0:
+			_render(false)
+
+
 func _on_message(entry: Dictionary) -> void:
 	if entry.has("search_turns") and state.wayfinding.stalled:
 		_note_marked_walls(entry)
@@ -169,6 +183,8 @@ func _render(animate: bool) -> void:
 		# keyboard instruction in scrollback, away from later prompts.
 		groups = groups.filter(func(group: Array) -> bool:
 			var line := str(group[0].text)
+			if _started_walking and (", welcome to NetHack!" in line or ", welcome back to NetHack!" in line):
+				return false
 			return line != "Where do you want to travel to?" and not line.begins_with("(For instructions type "))
 		var found := false
 		for i in range(groups.size() - 1, -1, -1):
@@ -202,6 +218,8 @@ func _render(animate: bool) -> void:
 		_back_hint.queue_free()
 	for i in shown.size():
 		var label := _make_label(shown[i][0], int(shown[i][1]))
+		if back == 0 and i == shown.size() - 1 and shown[i][0].has("search_turns"):
+			_suggest_route(label, shown[i][0], int(shown[i][1]))
 		add_child(label)
 		_lines.append(label)
 		if i == shown.size() - 1 and animate:
@@ -224,6 +242,25 @@ func _render(animate: bool) -> void:
 	if is_instance_valid(_notice):
 		move_child(_notice, -1)
 	_restyle()
+
+
+## Change only the live result. The history retains the exact count and
+## a discovery or first-pass reminder always takes precedence.
+func _suggest_route(label: Label, entry: Dictionary, count: int) -> void:
+	if entry.has("caption") or entry.search_at != state.map.hero or not App.instance.settings.exploration_tips:
+		return
+	var turns := count * int(entry.search_turns)
+	if turns < Wayfinding.SUGGEST_ALTERNATIVE_AFTER:
+		return
+	var ways := state.wayfinding
+	if ways.has_other_routes():
+		label.set_meta("route_at", entry.search_at)
+		label.text = "Searched %d turns · Other routes on map" % turns
+	elif ways.stalled:
+		var next := ways.next_wall()
+		if next != Wayfinding.NONE and not ways.revisiting(next):
+			label.set_meta("route_at", entry.search_at)
+			label.text = "Searched %d turns · Try a new wall" % turns
 
 
 var _back_hint: Label

@@ -21,8 +21,12 @@ func run() -> void:
 	await screenshot("blocked", 0.28)
 	if not expect(state.status.turn() == 2 and state.map.hero == home and is_instance_valid(callout) and callout.is_visible_in_tree(), "the dog interrupted the walk with a visible reason"):
 		return
-	expect("dog is in the way" in callout.get_child(0).text, "the callout names the pet")
-	expect(callout.size.y <= 58 and callout.size.x < 320, "the reason fits on one compact line")
+	var label := callout.find_children("*", "Label", true, false)[0] as Label
+	expect("dog is in the way" in label.text, "the callout names the pet")
+	var swap := callout.find_child("TakeAction", true, false) as Button
+	expect(swap and "Swap" in swap.text, "the visible dog has a way past it")
+	expect(not callout.get_global_rect().intersects(game.hud.minimap.get_global_rect()), "the pet action clears the minimap")
+	expect(callout.size.y <= 64 and callout.size.x < 390, "the reason and any action fit on one line")
 	await _walk(box)
 	expect(state.map.hero == box and game.feedback._callout == null, "another click resumes travel and clears the reason")
 	await _walk(home + Vector2i(-6, -1))
@@ -91,6 +95,39 @@ func run() -> void:
 			expect(ways.last_seen.has(seen), "the paw remains on the last confirmed square")
 	await screenshot("reunited")
 	expect(not ways.pets.is_empty() and ways.last_seen.is_empty(), "sighting the same dog removes its past position")
+	await _swap_after_stop()
+
+
+func _swap_after_stop() -> void:
+	session.stop_game()
+	await wait_for_game_end()
+	if app.has_node("EndScreen"):
+		app.get_node("EndScreen").queue_free()
+	get_window().size = Vector2i(1280, 720)
+	app.settings.ui_scale = 1.5
+	app.settings.minimap_size = "large"
+	app.apply_ui_scale()
+	await start_game("Liriel-Val-Dwa-Fem-Law", "17519337929819686876")
+	await press(KEY_ESCAPE)
+	await settle_camera()
+	var state := game.state
+	var hero := state.map.hero
+	await _walk(hero + Vector2i(-7, 1))
+	var turn := state.status.turn()
+	var offer := game.feedback._callout
+	await screenshot("swap-choice")
+	if not expect(is_instance_valid(offer) and offer.visible and state.wayfinding.pets.size() == 1, "one pet interrupts the trip"):
+		return
+	var pet: Vector2i = state.wayfinding.pets[0]
+	var swap := offer.find_child("TakeAction", true, false) as Button
+	if not expect(swap and CellActions.ARROWS[pet - hero] in swap.text, "the arrow points at this dog"):
+		return
+	mark()
+	await click_control(swap)
+	await wait_for_command_prompt()
+	await settle_camera()
+	expect(state.map.hero == pet and state.status.turn() == turn + 1 and not is_instance_valid(offer), "one step into the dog's square, without resuming travel")
+	await screenshot("swapped")
 
 
 func _action(id: String) -> Button:

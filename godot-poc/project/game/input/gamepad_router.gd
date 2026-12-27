@@ -91,12 +91,29 @@ func _input(event: InputEvent) -> void:
 		if button.button_index == JOY_BUTTON_B:
 			screen.input_router.finish_count(char(27))
 		return
+	if button.button_index == JOY_BUTTON_X and screen.input_router.input_kind() == "direction" and screen.input_router.direction_verb == "Fire":
+		_need_neutral = _stick.length() >= DEADZONE
+		screen.input_router.change_shot_limit()
+		return
 	if button.button_index in [JOY_BUTTON_X, JOY_BUTTON_Y, JOY_BUTTON_START, JOY_BUTTON_RIGHT_STICK] \
 			and not screen.input_router.can_use_map_actions():
 		return
 	# Only buttons that act in the world stop a running action (looking at
 	# the pack, the palette or the map doesn't).
 	# (Steps, A and R3 cancel inside, once they know they send something.)
+	if _browsing() and screen.hud.action_bar.landmarks.visible:
+		var places := screen.hud.action_bar.landmarks
+		if button.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+			_need_neutral = _stick.length() >= DEADZONE
+			places.cycle(-1 if button.button_index == JOY_BUTTON_LEFT_SHOULDER else 1)
+			return
+		if places.selected != Wayfinding.NONE:
+			if button.button_index == JOY_BUTTON_A:
+				_need_neutral = _stick.length() >= DEADZONE
+				places.travel()
+				return
+			if button.button_index == JOY_BUTTON_LEFT_STICK:
+				_map_cell = places.selected
 	if _browsing() and button.button_index in [JOY_BUTTON_A, JOY_BUTTON_LEFT_STICK, JOY_BUTTON_B, JOY_BUTTON_BACK]:
 		_need_neutral = _stick.length() >= DEADZONE
 		if button.button_index in [JOY_BUTTON_B, JOY_BUTTON_BACK]:
@@ -163,11 +180,18 @@ func _move_cursor(step: Vector2i) -> void:
 	if _map_cell == Wayfinding.NONE:
 		_map_cell = screen.state.map.hero
 		screen.hud.action_bar.set_browsing(true)
+	var places := screen.hud.action_bar.landmarks
+	if places.selected != Wayfinding.NONE:
+		if step == Vector2i.ZERO:
+			return
+		_map_cell = places.selected
+		places.clear_selection()
 	if step != Vector2i.ZERO:
 		var bounds := screen.world.explored_bounds()
 		_map_cell = (_map_cell + step).clamp(bounds.position, bounds.end - Vector2i.ONE)
+	screen.hud.action_bar.set_map_cursor(_map_cell)
 	var known := screen.state.map.is_explored(_map_cell)
-	screen.world.set_hovered(_map_cell, known and screen.input_router.move_mode == "walk")
+	screen.world.set_hovered(_map_cell, known and screen.input_router.move_mode == "walk", known and screen.input_router.running())
 	if known:
 		screen.hud.inspector.show_cell(_map_cell, screen.world.screen_of_cell(_map_cell))
 	else:
@@ -177,6 +201,7 @@ func _move_cursor(step: Vector2i) -> void:
 func _close_cursor() -> void:
 	if _map_cell != Wayfinding.NONE:
 		_map_cell = Wayfinding.NONE
+		screen.hud.action_bar.set_map_cursor(_map_cell)
 		screen.input_router.clear_hover()
 		screen.hud.action_bar.set_browsing(false)
 
@@ -185,6 +210,9 @@ func _choose_cell(options: bool) -> void:
 	if not screen.state.map.is_explored(_map_cell):
 		return
 	var cell := _map_cell
+	if not options and cell == screen.state.map.hero and not screen.hud.action_bar.map_primary().is_empty():
+		screen.hud.action_bar.press_primary()
+		return
 	_close_cursor()
 	screen.world.center_hero()
 	if options:
@@ -232,7 +260,10 @@ func _step(dir: Vector2i) -> void:
 	if kind == "command":
 		# A step at the command prompt reaches NetHack: it stops automation.
 		screen.input_router.cancel_automation()
-	if kind == "command" and _run_held:
+	if kind == "command" and screen.input_router.running() and screen.input_router.can_use_map_actions():
+		screen.input_router.move_with_mode(dir)
+		_need_neutral = _stick.length() >= DEADZONE
+	elif kind == "command" and _run_held:
 		# Run: shifted direction, or the G prefix when digits are directions.
 		screen.send_keys(("G" + key) if screen.state.number_pad else key.to_upper())
 		_need_neutral = _stick.length() >= DEADZONE

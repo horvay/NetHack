@@ -54,7 +54,17 @@ for scenario in "${scenarios[@]}"; do
   # and every scenario starts from a first run.
   sandbox="$(mktemp -d "${TMPDIR:-/tmp}/nethack-godot-test.XXXXXX")"
   mkdir -p "$sandbox/home"
-  HOME="$sandbox/home" XDG_DATA_HOME="$sandbox/data" NH_GODOT_PLAYGROUND="$sandbox/playground" \
+  # The two real pick-axe descents use a seed recorded with full-moon
+  # luck. A different calendar changes the sequence of random rolls.
+  calendar=()
+  if [[ "$scenario" == natural_exit || "$scenario" == trap_redraw ]]; then
+    if ! "${CC:-cc}" -shared -fPIC "$godot_dir/tests/seed_clock.c" -o "$sandbox/clock.so"; then
+      rm -rf "$sandbox"
+      exit 1
+    fi
+    calendar=(TZ=UTC "LD_PRELOAD=$sandbox/clock.so${LD_PRELOAD:+:$LD_PRELOAD}")
+  fi
+  env "${calendar[@]}" HOME="$sandbox/home" XDG_DATA_HOME="$sandbox/data" NH_GODOT_PLAYGROUND="$sandbox/playground" \
     "$godot" "${render_args[@]}" --audio-driver Dummy --path "$project" -s res://tests/run_scenario.gd -- "$scenario" 2>&1 | tee "$log_dir/godot.log"
   status=${PIPESTATUS[0]}
   rm -rf "$sandbox"

@@ -87,13 +87,17 @@ func setup(game_screen: GameScreen) -> void:
 	add_child(column)
 	_title = Button.new()
 	_title.focus_mode = Control.FOCUS_NONE
-	_title.flat = true
 	_title.clip_text = true
 	_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_title.add_theme_font_override("font", UiTheme.heading_font())
 	_title.add_theme_font_size_override("font_size", 16)
 	_title.add_theme_color_override("font_color", UiTheme.GOLD)
-	_title.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	_title.add_theme_stylebox_override("normal", UiTheme.inset_style(1))
+	var highlight := UiTheme.button_style(UiTheme.PANEL_RAISED, UiTheme.TEAL)
+	highlight.set_content_margin_all(1)
+	_title.add_theme_stylebox_override("hover", highlight)
+	_title.add_theme_stylebox_override("pressed", highlight)
+	_title.draw.connect(_draw_expand)
 	_title.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_title.pressed.connect(screen.world.toggle_overview)
 	var tools := HBoxContainer.new()
@@ -153,6 +157,20 @@ func _process(delta: float) -> void:
 	_hero_dot.queue_redraw()
 
 
+## The heading opens the only full-map control on a narrow screen.
+func _draw_expand() -> void:
+	if screen.world.away_from_hero() or not _preview.is_empty():
+		return
+	var width := UiTheme.heading_font().get_string_size(_title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	if width + 50 > _title.size.x:
+		return
+	var center := Vector2(14, _title.size.y / 2.0)
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		var point := center + corner * 6
+		_title.draw_polyline(PackedVector2Array([point - Vector2(corner.x, 0) * 5, point,
+				point - Vector2(0, corner.y) * 5]), UiTheme.TEAL, 2)
+
+
 func _caption() -> void:
 	if _preview_action == "travel" and _preview.is_empty() and screen.state.cursor != screen.state.map.hero:
 		if screen.state.cursor in screen.state.wayfinding.pets:
@@ -175,10 +193,17 @@ func _caption() -> void:
 	var level := screen.state.level_name(true)
 	var home := screen.world.away_from_hero()
 	var room := view.x - 78
-	var level_width := UiTheme.heading_font().get_string_size(level, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
-	var label := level if get_viewport_rect().size.x >= 1260 and level_width <= room else "Map  ·  " + screen.state.level_name()
-	if room < 128:
-		label = screen.state.level_name()
+	# On narrow screens this heading is the Map button. Leave room
+	# beside the name for the expand icon, even on named levels.
+	var label := "Map · %d" % screen.state.map.depth if screen.state.map.depth > 0 else "Map"
+	var short := screen.state.level_name()
+	var choices := ["Full map  ·  " + short, "Map  ·  " + short, label]
+	if get_viewport_rect().size.x >= 1260:
+		choices.push_front(level)
+	for candidate: String in choices:
+		if UiTheme.heading_font().get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 50 <= room:
+			label = candidate
+			break
 	var center := GamepadRouter.hint("Center hero" if room >= 120 else "Center", "B  Center hero" if room >= 145 else "B  Center")
 	_title.text = center if home else label
 	if _show_other_routes():
@@ -186,7 +211,7 @@ func _caption() -> void:
 		_title.tooltip_text = level + "  ·  View full map"
 		_title.add_theme_color_override("font_color", UiTheme.TEAL)
 		return
-	_title.tooltip_text = level + ("  ·  Return to your hero" if home else "  ·  Click for the full map. Drag the dungeon to pan.")
+	_title.tooltip_text = level + ("  ·  Return to your hero" if home else "  ·  Full map and known landmarks")
 	_title.add_theme_color_override("font_color", UiTheme.TEAL if home else UiTheme.GOLD)
 
 

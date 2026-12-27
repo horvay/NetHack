@@ -97,8 +97,10 @@ func setup(game_screen: GameScreen) -> void:
 	pile_peek.setup(screen)
 	root.add_child(pile_peek)
 	screen.world.view_changed.connect(func() -> void:
-		feed.visible = not screen.world.is_panned()
-		if not feed.visible:
+		# Reserve the compact overview for its route controls. On a
+		# wide map keep the history readable and scrollable in place.
+		feed.visible = not screen.world.away_from_hero() or (screen.world.is_overview() and root.size.x >= 1440)
+		if screen.world.away_from_hero():
 			pile_peek._hide())
 	state.message_added.connect(func(_entry: Dictionary) -> void: feed.visible = true)
 	minimap = MiniMap.new()
@@ -123,6 +125,7 @@ func setup(game_screen: GameScreen) -> void:
 	root.add_child(exploration_tip)
 	state.status_changed.connect(_refresh_status)
 	state.inventory_changed.connect(_refresh_hand)
+	state.inventory_changed.connect(_refresh_conditions)
 	_refresh_hand()
 	state.map_changed.connect(_refresh_portrait)
 	state.skill_ready_changed.connect(func(_ready: bool) -> void: _refresh_conditions())
@@ -561,10 +564,13 @@ var _conditions_key := ""
 func _refresh_conditions() -> void:
 	var effects := StatusEffects.current(state.status)
 	var key := ",".join(effects.map(func(e: Dictionary) -> String: return str(e.id))) + (",skill" if state.skill_ready else "")
+	if state.status.hunger() in ["Hungry", "Weak", "Fainting"] and _has_food():
+		key += ",food"
 	if key == _conditions_key:
 		return
 	_conditions_key = key
 	for child in conditions_row.get_children():
+		conditions_row.remove_child(child)
 		child.queue_free()
 	if state.skill_ready:
 		# Good news, kept until used: click to open the skills screen.
@@ -583,6 +589,10 @@ func _refresh_conditions() -> void:
 		conditions_row.add_child(skill)
 	for effect in effects:
 		conditions_row.add_child(_status_badge(effect))
+
+
+func _has_food() -> bool:
+	return state.inventory.any(func(item: Dictionary) -> bool: return item.get("publicClass") == "food")
 
 
 func _status_badge(effect: Dictionary) -> Control:
@@ -614,6 +624,20 @@ func _status_badge(effect: Dictionary) -> Control:
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(label)
+	var food: bool = effect.id in ["Hungry", "Weak", "Fainting"] and _has_food()
+	var load_badge: bool = effect.id == state.status.encumbrance()
+	if food or load_badge:
+		badge.mouse_filter = Control.MOUSE_FILTER_STOP
+		badge.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		row.add_child(UiTheme.caption("·  Food ›" if food else "·  Drop…", UiTheme.INK, 16))
+		badge.gui_input.connect(func(event: InputEvent) -> void:
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+				badge.accept_event()
+				if screen.input_router.can_use_map_actions() and not screen.dialogs.owns_input():
+					if food:
+						screen.input_router.open_ui("food")
+					else:
+						screen.dialogs.open_ground(DialogHost.GroundMode.LIGHTEN_LOAD))
 	if effect.tier in ["serious", "deadly"] and Motion.enabled():
 		# A slow heartbeat on the badge (faster when deadly).
 		var beat := 0.55 if effect.tier == "deadly" else 0.9

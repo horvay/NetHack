@@ -11,6 +11,12 @@ var _held_button := MOUSE_BUTTON_NONE
 var _press_at := Vector2.ZERO
 var _camera_start := Vector2.ZERO
 var _pressed_cell := Vector2i(-1, -1)
+## A moving camera can replace the floor under a player's repeated
+## clicks with an adjacent wall. Keep a deliberate search one click.
+var _walk_point := Vector2.INF
+var _walk_target := Wayfinding.NONE
+var _walk_origin := Wayfinding.NONE
+var _walk_time := 0
 var _panning := false
 ## Keep NetHack at the spell or wand selection until the player aims.
 ## Pressing Cancel here still costs no turn, charge or Power.
@@ -39,6 +45,10 @@ func setup(game_screen: GameScreen) -> void:
 ## item, panel or the HUD. Track it here so a release over the UI ends a
 ## drag without firing either a map click or an underlying button.
 func _input(event: InputEvent) -> void:
+	if _walk_point != Vector2.INF and (event is InputEventKey or event is InputEventJoypadButton \
+			or (event is InputEventMouse and event.position.distance_to(_walk_point) > 8.0) \
+			or (event is InputEventMouseButton and event.button_index != MOUSE_BUTTON_LEFT)):
+		_walk_point = Vector2.INF
 	# A held object owns the gesture. Escape and a secondary click return
 	# it to its source, leaving both the dialog and the turn untouched.
 	if get_viewport().gui_is_dragging():
@@ -68,7 +78,7 @@ func _input(event: InputEvent) -> void:
 			and not _panning and _press_at.distance_to(event.position) <= 7.0
 		_cancel_pointer()
 		if walk:
-			click_cell(_pressed_cell)
+			click_cell(_pressed_cell, _press_at)
 		get_viewport().set_input_as_handled()
 
 
@@ -105,6 +115,14 @@ func _handle_key(event: InputEventKey) -> void:
 	# UI shortcuts that have no classic meaning.
 	if keycode == KEY_TAB and not event.ctrl_pressed:
 		screen.world.toggle_overview()
+		get_viewport().set_input_as_handled()
+		return
+	if keycode in [KEY_F9, KEY_F10] and screen.hud.action_bar.landmarks.is_visible_in_tree():
+		if not event.echo:
+			if keycode == KEY_F9:
+				screen.hud.action_bar.landmarks.cycle(-1 if event.shift_pressed else 1)
+			else:
+				screen.hud.action_bar.landmarks.travel()
 		get_viewport().set_input_as_handled()
 		return
 	if keycode >= KEY_F3 and keycode < KEY_F3 + QuickItems.COUNT and not event.ctrl_pressed and not event.alt_pressed:
@@ -163,6 +181,16 @@ func _handle_key(event: InputEventKey) -> void:
 		elif text in screen.state.dirchars + ".":
 			answer_direction(text)
 		return
+	# Arming Run on the dock also arms the next ordinary direction.
+	# Preserve Shift runs, command counts and native direction prompts.
+	if running() and can_use_map_actions() and text.length() == 1 and not event.shift_pressed \
+			and not event.ctrl_pressed and not event.alt_pressed:
+		var index := screen.state.dirchars.find(text)
+		if index >= 0 and index < GameState.DIRECTION_ORDER.size():
+			if not event.echo:
+				cancel_automation()
+				move_with_mode(GameState.DIRECTION_ORDER[index])
+			return
 	if text == "i" and not _count_pending:
 		# The inventory panel, never NetHack's menu: when NetHack is still
 		# busy, it opens as soon as the game is ready.
@@ -182,7 +210,7 @@ func _handle_key(event: InputEventKey) -> void:
 		# Drop several: the same floor-and-pack screen (NetHack's own D in
 		# a shop, where dropping is selling).
 		cancel_automation()
-		screen.dialogs.open_ground(true)
+		screen.dialogs.open_ground(DialogHost.GroundMode.MANAGE)
 		return
 	if text == "," and not _count_pending and screen.state.is_waiting_for_command():
 		# Pick up: the floor-and-pack screen for a known pile of two or more
@@ -239,7 +267,12 @@ func _on_request_ready(request: Dictionary) -> void:
 		prepared_magic = {}
 		_prepared_menu = {}
 	_cancel_pointer()
-	clear_hover()
+	# Changing actions while a run is armed must not surprise the
+	# player on their next map click.
+	if running():
+		move_mode = "walk"
+	else:
+		clear_hover()
 	if str(request.get("kind", "")) == "command":
 		_typed_extcmd = false
 		_magic_command = ""
@@ -322,7 +355,7 @@ func _handle_motion(event: InputEventMouseMotion) -> void:
 			screen.hud.feed.clear_prompt_hint()
 			screen.world.preview_direction(cell, true, aim_error(cell) == "")
 		else:
-			screen.world.set_hovered(cell, move_mode == "walk" and can_use_map_actions())
+			screen.world.set_hovered(cell, move_mode == "walk" and can_use_map_actions(), running() and can_use_map_actions())
 	if screen.state.map.can_point_at(cell):
 		screen.hud.inspector.show_cell(cell, event.position)
 	else:
@@ -352,6 +385,8 @@ func _handle_button(event: InputEventMouseButton) -> void:
 			var cell := screen.world.cell_at_screen(event.position)
 			if input_kind() in ["direction", "map_target"]:
 				cancel_target()
+			elif running():
+				move_mode = "walk"
 			elif can_use_map_actions() and screen.state.map.can_point_at(cell):
 				screen.dialogs.open_context_menu(cell, event.position)
 	get_viewport().set_input_as_handled()
@@ -373,7 +408,7 @@ func can_use_map_actions() -> bool:
 
 ## Left-click on the map: move, attack or travel when the game wants a
 ## command; pick the cell when it wants a map position or direction.
-func click_cell(cell: Vector2i) -> void:
+func click_cell(cell: Vector2i, pointer := Vector2.INF) -> void:
 	if not MapModel.in_bounds(cell):
 		return
 	var kind := input_kind()
@@ -393,17 +428,25 @@ func click_cell(cell: Vector2i) -> void:
 			# Only a click that reaches NetHack stops a running action.
 			cancel_automation()
 			if move_mode != "walk":
-				_move_with_mode(delta)
+				move_with_mode(delta)
 				return
 			# A plain click on a known closed door always asks to open it.
 			# NetHack's generic mouse shortcut can kick a locked door instead.
 			var intent := CellActions.click_intent(screen.state, cell)
+			if pointer != Vector2.INF and _repeated_walk(pointer, cell, intent.id):
+				return
 			# Unknown terrain gets an ordinary direction key. An assisted
 			# map click could act on something the hero cannot see.
-			if intent.id in ["target", "trap-options", "boulder-options"] or (intent.id == "open" and screen.hud.action_bar.known_lock(cell)):
+			if intent.id in ["target", "pet-options", "trap-options", "boulder-options"] or (intent.id == "open" and screen.hud.action_bar.known_lock(cell)):
 				screen.dialogs.open_context_menu(cell, screen.world.screen_of_cell(cell))
 				return
-			if intent.id in ["open", "push", "chat", "pay", "feel", "search", "approach", "look"]:
+			# Assisted clicks can search instead of attempting a tight
+			# diagonal. Use the same single step as the context menu
+			# so NetHack can say why the hero didn't fit.
+			if intent.id == "step" and delta.length_squared() == 2 and Terrain.classify(screen.state.map.cell(cell)).kind in Wayfinding.GROUND:
+				run_cell_action(cell, intent)
+				return
+			if intent.id in ["open", "push", "swap", "chat", "pay", "feel", "search", "approach", "look"]:
 				run_cell_action(cell, intent)
 				return
 			screen.send_map_click(cell)
@@ -417,6 +460,27 @@ func click_cell(cell: Vector2i) -> void:
 				return
 			var dir := "." if delta == Vector2i.ZERO else screen.state.direction_key(aim_step(delta))
 			answer_direction(dir)
+
+
+## Consume only a changed action at the same screen position after a
+## walk. Show the new target. A fresh aim or a pause makes it deliberate.
+func _repeated_walk(pointer: Vector2, cell: Vector2i, action: String) -> bool:
+	var now := Time.get_ticks_msec()
+	var hero := screen.state.map.hero
+	if _walk_point != Vector2.INF and now - _walk_time < 850 and hero != _walk_origin \
+			and cell != _walk_target and action in ["search", "push"]:
+		_walk_time = now
+		_mouse_cell = cell
+		screen.world.set_hovered(cell, true)
+		screen.hud.inspector.show_cell(cell, pointer)
+		return true
+	_walk_point = Vector2.INF
+	if action in ["step", "travel", "feel", "approach"]:
+		_walk_point = pointer
+		_walk_target = cell
+		_walk_origin = hero
+		_walk_time = now
+	return false
 
 
 func input_kind() -> String:
@@ -482,6 +546,25 @@ func prepare_spell(row: Dictionary) -> void:
 ## particular, ESC on a spell can release it at the hero (spelleffects).
 func spent_magic() -> String:
 	return _magic_command if screen.state.request.get("kind") == "direction" else ""
+
+
+## NetHack reads the shot limit before asking for a direction. Cancel
+## only the current, uncommitted aim and re-aim with the chosen limit.
+func change_shot_limit() -> void:
+	if input_kind() != "direction" or direction_verb != "Fire" or screen.state.answer_pending:
+		return
+	var ammo := ItemText.equipped(screen.state, 0x200)
+	if not ItemActions.may_fire_several(ammo):
+		return
+	var id: int = ammo.objectId
+	var single := not single_shot
+	var turn := screen.state.status.turn()
+	cancel_target()
+	screen.state.answer_pending = true
+	_wait_for_steps([], func() -> void:
+		if can_use_map_actions() and screen.state.status.turn() == turn \
+				and ItemText.equipped(screen.state, 0x200).get("objectId") == id:
+			send_command(screen.state.count_prefix(1) + "f" if single else "f"))
 
 
 func cancel_target() -> void:
@@ -576,7 +659,7 @@ func _direction_words(keys: String) -> String:
 
 
 ## How a map click moves the hero (the action bar's mode button): "walk"
-## travels or steps, "run" rushes toward the click (Shift+direction),
+## travels or steps, "rush" goes straight, "run" follows bends,
 ## "fight" attacks the adjacent cell (F + direction) once.
 signal move_mode_changed(mode: String)
 var move_mode := "walk":
@@ -588,6 +671,10 @@ var move_mode := "walk":
 		move_mode_changed.emit(value)
 
 
+func running() -> bool:
+	return move_mode in ["run", "rush"]
+
+
 static func aim_step(delta: Vector2i) -> Vector2i:
 	if delta == Vector2i.ZERO:
 		return Vector2i.ZERO
@@ -595,7 +682,7 @@ static func aim_step(delta: Vector2i) -> Vector2i:
 	return Vector2i(roundi(cos(angle)), roundi(sin(angle)))
 
 
-func _move_with_mode(delta: Vector2i) -> void:
+func move_with_mode(delta: Vector2i) -> void:
 	var step := aim_step(delta)
 	var dir := screen.state.direction_key(step)
 	if dir == "":
@@ -611,9 +698,27 @@ func _move_with_mode(delta: Vector2i) -> void:
 		else:
 			send_command("F" + dir)
 	else:
-		# One native rush per selection, even if it stops short.
+		# Native g yields at forks. Keep the longer run in the menu.
+		var straight := move_mode == "rush"
 		move_mode = "walk"
-		send_command(("G" + dir) if screen.state.number_pad else dir.to_upper())
+		var rock := CellActions.run_obstacle(screen.state, step)
+		if rock != Wayfinding.NONE:
+			var goal := rock - step
+			if goal == screen.state.map.hero:
+				screen.dialogs.open_context_menu(rock, screen.world.screen_of_cell(rock), false, "look")
+				return
+			var delta_to_goal := (goal - screen.state.map.hero).abs()
+			var steps := maxi(delta_to_goal.x, delta_to_goal.y)
+			if steps == 1:
+				send_command(dir)
+			elif screen.state.number_pad:
+				# A keypad direction would extend the count. Native travel
+				# has a definite destination, one square short of the rock.
+				screen.send_map_click(goal)
+			else:
+				send_command(("g" if straight else "G") + str(steps) + dir)
+			return
+		send_command(("g" if straight else "G") + dir)
 
 
 ## Sends a command from a button or menu, but only when the game is ready
@@ -790,8 +895,19 @@ func execute_item(id: int, verb: String, amount := 0) -> bool:
 		if action.id != verb:
 			continue
 		var keys := str(action["keys"])
+		if verb == "lookup" and item.get("semanticKnown") == true and TerrainLayer.object_style(item) in ["corpse", "statue"]:
+			# The encyclopedia has entries for species. Looking up the full
+			# inventory description ("newt corpse") misses the entry for newt.
+			var species := str(item.get("semanticName", ""))
+			if species != "" and "\n" not in species and "\r" not in species:
+				return send_sequence("/", [{"kind": "menu", "pick_text": "by symbol or name"},
+					{"kind": "line", "prompt": "Specify what?", "keys": species + "\n"}])
 		if verb == "fire-one":
 			return send_counted(1, "f")
+		if verb == "eat":
+			# The native m prefix skips floor food. It has its own
+			# command prompt before e asks for the chosen pack item.
+			return send_sequence("m", [], send_item_command.bind(keys))
 		if verb == "quaff":
 			# Answer only for the bottle the player chose.
 			return send_sequence("q", [{"kind": "item", "prompt": "What do you want to drink?",
@@ -1231,6 +1347,10 @@ func run_cell_action(cell: Vector2i, action: Dictionary) -> void:
 		"cast":
 			if can_use_map_actions() and CellActions._hostile(screen.state, cell) and send_command("Z"):
 				_spell_target = cell
+		"swap":
+			if can_use_map_actions() and CellActions.can_swap_pet(screen.state, cell, action.actor) \
+					and screen.state.direction_key(cell - screen.state.map.hero) == action.keys:
+				send_command(action.keys)
 		"name-pet":
 			if can_use_map_actions() and CellActions.can_name_pet(screen.state, cell, action.actor):
 				send_sequence("#name\n", [{"kind": "menu", "pick_text": "a monster"},
@@ -1307,7 +1427,7 @@ func run_cell_action(cell: Vector2i, action: Dictionary) -> void:
 			# Recheck when acting from a menu. Walking never queues a
 			# search, an attempt to open the door or a kick.
 			if can_use_map_actions() and screen.state.map.is_explored(cell):
-				var current := CellActions.click_intent(screen.state, cell)
+				var current := CellActions.travel_intent(screen.state, cell)
 				if current.id == "approach" and current.destination == action.destination:
 					screen.send_map_click(current.destination)
 		"travel":

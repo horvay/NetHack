@@ -39,7 +39,13 @@ static func can_name_pet(state: GameState, cell: Vector2i, actor: String) -> boo
 
 
 static func can_pass_pet(state: GameState, cell: Vector2i, actor: String) -> bool:
-	if state.wayfinding.passage_pet != cell or not can_name_pet(state, cell, actor):
+	return state.wayfinding.passage_pet == cell and can_swap_pet(state, cell, actor)
+
+
+static func can_swap_pet(state: GameState, cell: Vector2i, actor: String) -> bool:
+	if not can_name_pet(state, cell, actor) or state.direction_key(cell - state.map.hero) == "":
+		return false
+	if state.status.active_conditions().any(func(c: Dictionary) -> bool: return c.id in ["hallu", "conf", "stun"]):
 		return false
 	var conditions: Array = state.creature_status.get(actor, [])
 	return not "asleep" in conditions and not "can't move" in conditions
@@ -256,7 +262,7 @@ static func click_intent(state: GameState, cell: Vector2i) -> Dictionary:
 				aim.label = move.label
 		return aim
 	if maxi(absi(delta.x), absi(delta.y)) > 1:
-		return _travel(state, cell)
+		return travel_intent(state, cell)
 	if can_melee(state, cell, str(state.map.cell(cell).get("actorId", ""))) and not prefers_melee(state, cell) and not alternate_weapon(state).is_empty():
 		var choose := _act("target", "Choose attack", "", true)
 		choose["clear"] = false
@@ -264,7 +270,10 @@ static func click_intent(state: GameState, cell: Vector2i) -> Dictionary:
 		return choose
 	if not state.map.is_explored(cell):
 		return _try_step(state, cell)
-	if state.wayfinding.traps.has(cell) and state.map.cell(cell).get("actorId", "") == "":
+	var data := state.map.cell(cell)
+	if is_pet(data) and (state.wayfinding.traps.has(cell) or not can_swap_pet(state, cell, str(data.get("actorId", "")))):
+		return _act("pet-options", "Pet options", "", true)
+	if state.wayfinding.traps.has(cell) and data.get("actorId", "") == "":
 		return _act("trap-options", "Trap options", "", true)
 	if state.blocked_boulder == cell and not boulder_tool(state, cell).is_empty():
 		return _act("boulder-options", "Dig or push…", "", true)
@@ -323,6 +332,23 @@ static func _step(state: GameState, cell: Vector2i, primary: bool) -> Dictionary
 	return _act("step", label, state.direction_key(cell - state.map.hero), primary)
 
 
+## Running can push a boulder, even with g or G, if the hero carries
+## very little. Look only along an open, known line, never past a bend.
+static func run_obstacle(state: GameState, step: Vector2i) -> Vector2i:
+	var map := state.map
+	if map.blind or step == Vector2i.ZERO:
+		return Wayfinding.NONE
+	var at := map.hero + step
+	while MapModel.in_bounds(at) and map.is_explored(at):
+		var data := map.cell(at)
+		if is_boulder(data):
+			return at
+		if Terrain.classify(data).kind not in Wayfinding.GROUND or data.get("actorId", "") != "" or state.wayfinding.traps.has(at):
+			break
+		at += step
+	return Wayfinding.NONE
+
+
 ## Stop at the last known square. In the dark, even the very next
 ## step past the marker could push a boulder before the player sees it.
 static func follow_passage(state: GameState, cell: Vector2i) -> Dictionary:
@@ -358,12 +384,24 @@ static func follow_passage(state: GameState, cell: Vector2i) -> Dictionary:
 	return action
 
 
-static func _travel(state: GameState, cell: Vector2i) -> Dictionary:
+static func travel_intent(state: GameState, cell: Vector2i) -> Dictionary:
 	if state.map.is_explored(cell) and not state.map.blind:
 		var data := state.map.cell(cell)
 		var info := Terrain.classify(data)
 		var trap := state.wayfinding.traps.has(cell)
 		var rock := is_boulder(data)
+		# Occupied squares are excluded from path previews. Approach an
+		# open square beside the creature. Attacking takes another input.
+		var enemy := _hostile(state, cell)
+		if enemy or (is_friendly(data) and state.map.is_visible(cell)):
+			var near := state.wayfinding.beside(cell, false)
+			if near != Wayfinding.NONE:
+				var meet := _act("approach", "Move closer to attack" if enemy else "Walk alongside", "", true)
+				meet.destination = near
+				meet.enemy = enemy
+				return meet
+			if enemy:
+				return _act("travel", "Walk toward enemy", "", true)
 		if trap or rock or info.kind in [Terrain.Kind.WALL, Terrain.Kind.DOOR_CLOSED]:
 			var beside := state.wayfinding.beside(cell)
 			if beside != Wayfinding.NONE:
@@ -436,7 +474,8 @@ static func for_cell(state: GameState, cell: Vector2i) -> Array[Dictionary]:
 				actions.append(leave)
 			else:
 				var noun := "ladder" if ladder else "stairs"
-				actions.append(_act("stairs", ("Go down the " if down else "Go up the ") + noun, ">" if down else "<", true))
+				var stairs := _act("stairs", ("Go down the " if down else "Go up the ") + noun, ">" if down else "<", true)
+				actions.append(stairs)
 				# keepdogs() checks adjacency and other conditions. Waiting is
 				# always a single turn and never queues the level change.
 				if not state.wayfinding.threatened:
@@ -446,6 +485,9 @@ static func for_cell(state: GameState, cell: Vector2i) -> Array[Dictionary]:
 							var who := str(state.pet_names.get(pet.actorId, CellDescriber.public_name(pet)))
 							if who.length() > 16:
 								who = who.left(15) + "…"
+							stairs["tip"] = ItemText.sentence(who) + " may stay behind."
+							stairs["usual_label"] = stairs.label
+							stairs.label = ("Go down" if down else "Go up") + (" alone" if state.wayfinding.pets.size() == 1 else " · Pet far")
 							var wait := _act("wait-pet", "Wait for " + who, ".", false)
 							wait.art = TileResolver.shared().asset_for_cell(pet, state.character)
 							actions.append(wait)
@@ -529,7 +571,13 @@ static func for_cell(state: GameState, cell: Vector2i) -> Array[Dictionary]:
 			if not check.is_empty():
 				actions.append(check)
 			if is_pet(c):
-				actions.append(_act("swap", "Swap places", dir, true))
+				if can_swap_pet(state, cell, actor):
+					var swap := _act("swap", "Swap places", dir, not state.wayfinding.traps.has(cell))
+					swap.actor = actor
+					if state.wayfinding.traps.has(cell):
+						swap.target = cell
+						swap["danger"] = "serious"
+					actions.append(swap)
 				actions.append(_dir_act("chat", "Chat", "#chat\n", dir, false))
 			elif has.call("monster.attitude.peaceful") or has.call("monster.shopkeeper"):
 				if has.call("monster.shopkeeper") and _has_unpaid(state):
@@ -603,9 +651,8 @@ static func for_cell(state: GameState, cell: Vector2i) -> Array[Dictionary]:
 		naming.actor = actor
 		actions.append(naming)
 	if not adjacent:
-		var walk := _travel(state, cell)
+		var walk := travel_intent(state, cell)
 		if _hostile(state, cell):
-			walk.label = "Walk toward enemy"
 			walk.primary = shot.is_empty() and move.is_empty()
 		if walk.id != "look":
 			actions.append(walk)
@@ -750,15 +797,15 @@ static func neighbour_actions(state: GameState) -> Array[Dictionary]:
 			walk.destination = bend.back()
 			walk.step = step
 			result.append(walk)
-	if state.wayfinding.can_search_many():
+	if state.wayfinding.can_suggest_search():
 		var ways := state.wayfinding
 		var next := ways.next_wall()
 		var here := ways.least_searched_at(state.map.hero)
 		var there := ways.least_searched_at(next) if next != Wayfinding.NONE else here
-		# After a full pass, draw attention to less searched masonry.
+		# After a few attempts, draw attention to less searched masonry.
 		# Repeating a search is always an option.
 		var blocked := ways.passage_pet
-		var move_on := not at_wall or (here >= 10 and here > there) or ways.has_other_routes()
+		var move_on := not at_wall or (here >= Wayfinding.SUGGEST_ALTERNATIVE_AFTER and here > there) or ways.has_other_routes()
 		if next == Wayfinding.NONE and blocked != Wayfinding.NONE:
 			var pet := state.map.cell(blocked)
 			if can_pass_pet(state, blocked, str(pet.get("actorId", ""))):
@@ -769,7 +816,7 @@ static func neighbour_actions(state: GameState) -> Array[Dictionary]:
 				swap.actor = pet.actorId
 				swap.destination = blocked
 				result.append(swap)
-		if at_wall:
+		if at_wall and ways.can_search_many():
 			var label := "Search again · 10 turns" if here > 0 else "Search 10 turns"
 			result.append(_act("search-many", label, state.count_prefix(10) + "s", not move_on))
 		if next != Wayfinding.NONE:

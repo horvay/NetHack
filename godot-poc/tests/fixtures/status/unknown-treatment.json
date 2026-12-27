@@ -1,0 +1,16 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "status/unknown-treatment",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current", "nutrition": 1250, "hp": 3, "maxHp": 16 },
+  "level": { "safeAreaAroundHero": 5, "lit": true, "suppressAdjacentMonsters": true, "pet": "none" },
+  "ground": [],
+  "monsters": [],
+  "inventory": [
+    { "typeId": "LONG_SWORD", "identityKnown": true, "equipped": "wielded" },
+    { "typeId": "POT_FULL_HEALING", "identityKnown": false },
+    { "typeId": "POT_HEALING", "identityKnown": true, "beatitude": "cursed", "beatitudeKnown": true },
+    { "typeId": "FOOD_RATION", "identityKnown": true, "quantity": 2 }
+  ],
+  "expectedPublicFacts": { "status": ["Satiated"], "inventoryRows": ["food rations", "cursed potion of healing"] }
+}

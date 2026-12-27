@@ -53,6 +53,9 @@ func run() -> void:
 		return
 	expect(menu._buttons[0].get_meta("action") == "attack", "dagger first in menu")
 	expect(menu._buttons.any(func(b: Button) -> bool: return b.get_meta("action") == "fire-target"), "arrows still accessible")
+	var tile := WorldView.TILE * game.world.camera.zoom
+	var stairs := Rect2(game.world.screen_of_cell(hero + Vector2i(6, 2)) - tile * 0.5, tile)
+	expect(not menu._panel.get_global_rect().intersects(stairs), "the melee choices leave the descent visible")
 	await screenshot("attack-options")
 	var swap := _switch(menu)
 	if not expect(swap != null and "Swap to bow" in swap.text, "the alternate is named beside attack choices"):
@@ -69,6 +72,7 @@ func run() -> void:
 	if not expect(menu != null, "a bow click offers choices"):
 		return
 	swap = _switch(menu)
+	expect(not menu._panel.get_global_rect().intersects(stairs), "the ranged choices leave the same stairs visible")
 	await screenshot("swap-to-dagger")
 	if not expect(swap != null and "Swap to dagger" in swap.text and "1 turn" in swap.text, "choose a swap instead of bashing with the bow"):
 		return

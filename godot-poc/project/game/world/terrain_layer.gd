@@ -21,6 +21,9 @@ var unseen_marks: Dictionary[Vector2i, Texture2D] = {}
 ## A creature can completely cover an object. These are only items
 ## already drawn or remembered by the player.
 var covered_items: Dictionary[Vector2i, Dictionary] = {}
+## Furniture the hero is standing on. StairsBadges paints a small
+## version at the other boot, clear of anything left on the floor.
+var underfoot_feature: Texture2D
 var high_contrast := false
 ## Cells whose object isn't drawn yet: a replayed throw lands there later.
 var held_back: Dictionary = {}
@@ -60,6 +63,7 @@ func _draw() -> void:
 	glow_cells.clear()
 	unseen_marks.clear()
 	covered_items.clear()
+	underfoot_feature = null
 	for y in MapModel.HEIGHT:
 		for x in MapModel.WIDTH:
 			_draw_ground(Vector2i(x, y))
@@ -196,7 +200,10 @@ func _draw_contents(pos: Vector2i) -> void:
 		draw_texture_rect(painter.stairs_up if cmap in [25, 29] else painter.stairs_down, rect, false)
 		glow_cells.append({"pos": pos, "kind": "descent" if cmap in Terrain.DESCENTS else "stairs"})
 	elif feature != "":
-		draw_texture_rect(resolver.texture(feature), rect, false)
+		if pos == state.map.hero and not state.map.blind and cmap in [33, 34, 35, 36, 37]:
+			underfoot_feature = resolver.texture(feature)
+		else:
+			draw_texture_rect(resolver.texture(feature), rect, false)
 		if Terrain.STAIRS.has(cmap):
 			glow_cells.append({"pos": pos, "kind": "descent" if cmap in Terrain.DESCENTS else "stairs"})
 		elif cmap == 37 or cmap == 36:
@@ -228,6 +235,10 @@ func _draw_contents(pos: Vector2i) -> void:
 			# rotting away; the bridge's pile snapshot for it is always
 			# current.
 			var here := state.map.pile(pos)
+			# StairsBadges paints the item or stack count at the hero's
+			# foot. A second full-sized sprite can look like a held weapon.
+			if not state.map.blind:
+				return
 			under = pile_item_cell(here[0]) if not here.is_empty() else {}
 		elif not state.map.blind and state.map.is_visible(pos) and not held_back.has(pos):
 			if under.is_empty():
@@ -250,7 +261,7 @@ func _draw_object(cell: Dictionary, pos: Vector2i, rect: Rect2, feature: String)
 	if main == "" or main == feature:
 		return
 	var style := object_style(cell)
-	var tex := resolver.statue_texture(main) if style == "statue" else resolver.texture(main)
+	var tex := resolver.object_texture(main, style)
 	if tex == null:
 		return
 	if cell.get("semanticKind") == "invisible":
@@ -266,9 +277,7 @@ func _draw_object(cell: Dictionary, pos: Vector2i, rect: Rect2, feature: String)
 		_draw_pile_backs(pile, tex, rect)
 		rect = Rect2(rect.position + Vector2(-1, 3), rect.size * 0.9)
 	match style:
-		"corpse":
-			draw_corpse(self, tex, rect)
-		"statue":
+		"corpse", "statue":
 			draw_texture_rect(tex, rect, false)
 		_:
 			# Leave a gutter around loot so the figure standing next to it
@@ -278,18 +287,35 @@ func _draw_object(cell: Dictionary, pos: Vector2i, rect: Rect2, feature: String)
 			draw_texture_rect(tex, Rect2(item_rect.position + Vector2.DOWN, item_rect.size), false, Color(0, 0, 0, 0.45))
 			draw_texture_rect(tex, item_rect, false)
 	if several and pos != state.map.hero:
-		draw_pile_badge(self, Vector2(pos * TILE) + Vector2(TILE - 5.5, 5.5), pile.size())
+		# The skull, unknown-item mark and stairs use the top right.
+		var below := style in ["corpse", "distant"] or feature != ""
+		draw_pile_badge(self, Vector2(pos * TILE) + Vector2(TILE - 5.5, TILE - 5.5 if below else 5.5), pile.size())
 
 
 static func object_style(cell: Dictionary) -> String:
 	var kind := str(cell.get("semanticKind", "")).to_lower()
-	# Under a creature the bridge reports every object as "object": its name
-	# tells a corpse or a statue then.
-	var name := (str(cell.get("semanticName", "")) + " " + str(cell.get("displayName", ""))).to_lower()
-	if kind == "corpse" or name.contains("corpse"):
-		return "corpse"
-	if kind == "statue" or int(cell.get("glyphFlags", 0)) & 0x40 or name.contains("statue"):
+	var flags := int(cell.get("glyphFlags", 0))
+	if kind == "statue" or flags & 0x40:
 		return "statue"
+	if kind == "corpse" or flags & 0x02:
+		return "corpse"
+	if kind not in ["object", "item"]:
+		return "plain"
+	# Far away a book can be reported as simply "spellbook spellbook".
+	# Use only this public distinction, never the glyph's underlying type.
+	if cell.get("semanticKnown") == false and not cell.has("objectId"):
+		var noun := str(TileResolver.CLASS_NAMES.get(cell.get("char", ""), ""))
+		var appearance := str(cell.get("semanticAppearance", ""))
+		if noun != "" and appearance in [noun, noun + " " + noun]:
+			return "distant"
+	# Pack entries and covered objects give only the species in semanticName.
+	# Ignore player nicknames, including a ration named "corpse".
+	var label := str(cell.get("text", cell.get("displayName", ""))).to_lower()
+	label = label.get_slice(" named ", 0).get_slice(" called ", 0)
+	if "statue of " in label or "statues of " in label:
+		return "statue"
+	if " corpse" in label or label.begins_with("corpse"):
+		return "corpse"
 	return "plain"
 
 
@@ -333,17 +359,6 @@ static func object_under(cell: Dictionary) -> Dictionary:
 	if style != "plain":
 		object["semanticKind"] = style
 	return object
-
-
-## A fallen creature: its art on its side, drained of color, over a stain.
-static func draw_corpse(canvas: CanvasItem, tex: Texture2D, rect: Rect2) -> void:
-	var ratio := rect.size / 32.0
-	var center := rect.get_center() + Vector2(0, 4) * ratio
-	canvas.draw_set_transform(center + Vector2(0, 3) * ratio, 0.0, Vector2(1.0, 0.45) * ratio)
-	canvas.draw_circle(Vector2.ZERO, 12.0, Color(0.35, 0.03, 0.02, 0.55))
-	canvas.draw_set_transform(center, PI / 2.0, Vector2(0.78, 0.78) * ratio)
-	canvas.draw_texture_rect(tex, Rect2(Vector2(-16, -16), Vector2(32, 32)), false, Color(0.62, 0.5, 0.48, 0.95))
-	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 ## The second and third things of a pile, smaller and darker, offset up and
