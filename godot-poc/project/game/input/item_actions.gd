@@ -85,6 +85,8 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 		elif has.call("usingTwoWeapons"):
 			add.call("unpair", "Use main weapon only", "X")
 
+	var kind := launcher(item) if cls == "weapon" else ""
+	var throw_label := "Throw " + kind + "…" if kind != "" else "Throw…"
 	if worn:
 		if mask & 0x200:
 			offer_fire.call(item)
@@ -92,7 +94,7 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 		elif mask & 0x400:
 			add.call("swap", "Swap hands" if ItemText.in_off_hand(item) else "Swap to this weapon", "x")
 			pair_action.call()
-			add.call("throw", "Throw…", "t" + sel)
+			add.call("throw", throw_label, "t" + sel)
 		elif mask & 0x100:
 			# Keep the existing swap shortcut when there is an alternate.
 			var has_alternate := state != null and state.inventory.any(func(i: Dictionary) -> bool: return int(i.get("wornMask", 0)) & 0x400)
@@ -101,14 +103,14 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 				pair_action.call()
 			# Throwing the launcher itself is a separate, explicit action.
 			# A pinned swap still swaps weapons in both directions.
-			var kind := launcher(item) if cls == "weapon" else ""
 			if kind != "" and state != null:
 				var ammo := ItemText.equipped(state, 0x200)
 				if _fits_launcher(kind, ammo):
 					offer_fire.call(ammo)
 				else:
-					add.call("ready-ammo", "Choose ammo…", "Q")
-			add.call("throw", "Throw " + kind + "…" if kind != "" else "Throw…", "t" + sel)
+					var label := "Choose quiver item…" if ammunition(item, state).empty else "Choose ammo…"
+					add.call("ready-ammo", label, "Q")
+			add.call("throw", throw_label, "t" + sel)
 			add.call("unwield", "Put away (bare hands)", "w-")
 		elif cls in ["ring", "amulet"] or text.contains("blindfold") or text.contains("lenses") or text.contains("towel"):
 			add.call("remove", "Remove", "R" + sel)
@@ -122,7 +124,7 @@ static func for_item(item: Dictionary, state: GameState) -> Array[Dictionary]:
 			add.call("wield", "Wield", "w" + sel)
 			if _is_missile(text):
 				add.call("quiver", "Ready in quiver", "Q" + sel)
-			add.call("throw", "Throw…", "t" + sel)
+			add.call("throw", throw_label, "t" + sel)
 		"armor":
 			add.call("wear", "Wear", "W" + sel, "", {"equipment": {"action": "wearArmor"}})
 		"food":
@@ -204,6 +206,49 @@ static func launcher(item: Dictionary) -> String:
 	return kind if kind in ["bow", "crossbow", "sling", "yumi"] else ""
 
 
+## Only ammunition in the open pack can be selected by letter.
+## Use the same public appearances as the launcher actions.
+static func ammunition(weapon: Dictionary, state: GameState) -> Dictionary:
+	if weapon.get("publicClass") != "weapon":
+		return {}
+	var kind := launcher(weapon)
+	if kind.is_empty():
+		return {}
+	var noun := "bolts" if kind == "crossbow" else "stones or gems" if kind == "sling" else "arrows"
+	var icon := "crossbow-bolt" if kind == "crossbow" else "rock" if kind == "sling" else "arrow"
+	var ready := 0
+	var spare := 0
+	for item: Dictionary in state.inventory:
+		if _fits_launcher(kind, item):
+			if int(item.get("wornMask", 0)) & 0x200:
+				ready += int(item.quantity)
+			else:
+				spare += int(item.quantity)
+	var text := ItemText.sentence(noun) + "  ·  "
+	if ready:
+		text += "%d ready" % ready
+		if spare:
+			text += "  ·  %d spare" % spare
+	elif spare:
+		text += "%d in pack" % spare
+	else:
+		text = "No " + noun + " in pack"
+	return {"kind": kind, "icon": icon, "text": text, "empty": ready + spare == 0}
+
+
+## The ready prompt fills the quiver, without taking a shot.
+## Fireassist can switch weapons for ammunition that fits another launcher.
+static func projectile_method(kind: String, ammo: Dictionary, firing: bool) -> String:
+	if _fits_launcher(kind, ammo):
+		return "Shoot" if firing else "Fits"
+	if not firing:
+		return "Other"
+	for alternative in ["bow", "crossbow", "sling"]:
+		if _fits_launcher(alternative, ammo):
+			return "Other ammo"
+	return "Throw"
+
+
 ## Match public appearances only. Never offer to fire the player's
 ## dagger just because it happens to be in the quiver.
 static func _fits_launcher(kind: String, ammo: Dictionary) -> bool:
@@ -211,6 +256,8 @@ static func _fits_launcher(kind: String, ammo: Dictionary) -> bool:
 		return false
 	if kind == "sling":
 		return ammo.get("publicClass") == "gem"
+	if ammo.get("publicClass") != "weapon":
+		return false
 	var name := ItemText.card_name(ammo).to_lower().get_slice(" named ", 0).get_slice(" called ", 0)
 	var head := str(name.split(" ")[-1])
 	return head in ["bolt", "bolts"] if kind == "crossbow" else head in ["arrow", "arrows", "ya"]

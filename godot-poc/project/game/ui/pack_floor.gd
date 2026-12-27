@@ -98,7 +98,8 @@ func _build_stack(button: Button, item: Dictionary) -> void:
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	button.add_child(art)
-	var text := UiTheme.caption(ItemText.card_name(item), ItemText.name_color(item))
+	var full_name := ItemText.card_name(item)
+	var text := UiTheme.caption(full_name, ItemText.name_color(item))
 	text.clip_text = true
 	text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -111,7 +112,7 @@ func _build_stack(button: Button, item: Dictionary) -> void:
 		price.clip_text = true
 		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		button.add_child(price)
-	var count := UiTheme.caption(str(quantity), Color.WHITE, 15)
+	var count := UiTheme.caption("×%d" % quantity, Color.WHITE, 15)
 	count.add_theme_constant_override("outline_size", 5)
 	count.visible = quantity > 1
 	button.add_child(count)
@@ -120,17 +121,24 @@ func _build_stack(button: Button, item: Dictionary) -> void:
 		var width := button.size.x
 		art.position = Vector2((width - 28) / 2, 3) if compact else Vector2(8, (button.size.y - 38) / 2)
 		art.size = Vector2(28, 28) if compact else Vector2(38, 38)
-		count.position = Vector2(width - count.size.x - 6, 3) if compact else Vector2(7, 3)
+		# Keep the amount in a separate column instead of painting over
+		# the art, especially on a stack of small horizontal projectiles.
+		var reserved := count.get_combined_minimum_size().x + 7.0 if quantity > 1 else 0.0
+		count.position = Vector2(width - reserved, 3 if compact else (button.size.y - count.size.y) * 0.5)
+		if compact and quantity > 1:
+			art.position.x = minf(art.position.x, maxf(2.0, count.position.x - art.size.x - 3))
+		# At the narrowest size, “Crossbo…” could be the weapon itself.
+		text.text = "Bolts" if width < 210 and full_name == "Crossbow bolts" else full_name
 		text.add_theme_font_size_override("font_size", 14 if compact else 17)
 		text.position = Vector2(3, 29) if compact else Vector2(51, 0)
-		text.size = Vector2(width - 6, button.size.y - 30) if compact else Vector2(width - 58, button.size.y)
+		text.size = Vector2(width - 6, button.size.y - 30) if compact else Vector2(width - 58 - reserved, button.size.y)
 		if price:
 			if compact:
 				art.position.x = 4
-				count.position = Vector2(4, 3)
-				price.text = "%d gold" % cost if width >= 105 else str(cost)
+				var room := width - 35.0 - reserved
+				price.text = "%d gold" % cost if room >= 70 else str(cost)
 				price.position = Vector2(32, 4)
-				price.size = Vector2(width - 35, 24)
+				price.size = Vector2(maxf(room, 1.0), 24)
 			else:
 				price.text = ItemText.price_label(item)
 				text.size.y = button.size.y * 0.54

@@ -169,6 +169,11 @@ func _show_intent(cell: Vector2i) -> void:
 		label = ("Long run " if router.move_mode == "run" else "Run ") + router._direction_words(state.direction_key(step))
 		_hint.text = "Stops at forks and bends" if router.move_mode == "rush" else "Can pass side paths"
 		var rock := CellActions.run_obstacle(state, step)
+		if not state.map.blind and rock == Wayfinding.NONE:
+			var corridor := state.wayfinding.run_corridor(step)
+			if corridor.size() >= 3:
+				_route = corridor
+				label += "  ·  %d tiles mapped" % corridor.size()
 		if rock == state.map.hero + step:
 			label = "Boulder options"
 			_hint.text = "Choose before pushing"

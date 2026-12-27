@@ -495,7 +495,11 @@ func _show_tip() -> void:
 	_context_box.visible = standard or not local.is_empty()
 	for button in _context_box.get_children():
 		if standard:
-			button.visible = not GamepadRouter.active or not button.has_meta("alternate_kick")
+			# Following a marker is a separate travel command. While
+			# choosing a run direction it can imply a different destination.
+			var follow: bool = button.get_meta("action_id", "") == "follow"
+			button.visible = not (follow and screen.input_router.running()) \
+					and (not GamepadRouter.active or not button.has_meta("alternate_kick"))
 		else:
 			var id := str(button.get_meta("action_id", ""))
 			button.visible = not local.is_empty() and (id == local.id or (local.id == "stairs" and id == "wait-pet"))

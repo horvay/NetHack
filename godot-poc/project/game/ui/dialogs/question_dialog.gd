@@ -269,6 +269,15 @@ func _build_choices(question: String) -> void:
 
 
 func _build_item_picker(parsed: Dictionary) -> void:
+	var question := str(parsed.question).to_lower()
+	var firing := question == "what do you want to fire?"
+	var ammo := {}
+	if firing or question == "what do you want to ready?":
+		ammo = ItemActions.ammunition(ItemText.equipped(screen.state, 0x100), screen.state)
+		if not ammo.is_empty():
+			body.add_child(ItemRow.ammunition_line(ammo, true))
+			if firing:
+				set_title("Choose a projectile")
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(600, mini(440, 60 * maxi(1, choices.size()) + 8))
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -338,6 +347,8 @@ func _build_item_picker(parsed: Dictionary) -> void:
 		var row := ItemRow.new()
 		if by_letter.has(ch):
 			row.setup_item(by_letter[ch], screen.state)
+			if not ammo.is_empty():
+				row.mark_ammunition(ammo.kind, firing)
 			# A stack offers a count, like typing 3a (mouse and pad players).
 			var quantity := int(by_letter[ch].get("quantity", 1))
 			if quantity > 1:

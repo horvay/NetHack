@@ -250,6 +250,7 @@ func _follow_target(hero: Vector2) -> Vector2:
 		# off the side. Leave space ahead for the newly visible doorway.
 		drift = drift.min(view * Vector2(0.103, 0.09))
 	_anchor = _anchor.clamp(hero - drift, hero + drift)
+	var lift := 10.0 if short else 30.0
 	# On entering a corridor, leave room for the entire footprint at
 	# either edge. Keep the camera still if vision changes mid-turn.
 	if entered and not _room.has_area() and not state.map.blind:
@@ -262,7 +263,9 @@ func _follow_target(hero: Vector2) -> Vector2:
 				lo = maxf(lo, x - span)
 				hi = minf(hi, x + span)
 		_anchor.x = clampf(_anchor.x, lo, hi)
-	var lift := 10.0 if short else 30.0
+		if Terrain.classify(state.map.cell(tile)).kind in [Terrain.Kind.DOORWAY, Terrain.Kind.DOOR_OPEN]:
+			var clearance := _doorway_clearance(_anchor + Vector2(0, lift / camera.zoom.y), window)
+			_anchor.y = maxf(hero.y - drift.y, _anchor.y - clearance)
 	var target := _anchor + Vector2(0, lift / camera.zoom.y)
 	if _room.has_point(tile):
 		target = _frame_walls(target, window)
@@ -271,6 +274,21 @@ func _follow_target(hero: Vector2) -> Vector2:
 	var below := maxf(0.0, (0.5 * window.y - 174.0) / camera.zoom.y - 1.55 * TILE)
 	target.y = maxf(target.y, hero.y - below)
 	return target
+
+
+## A door is outside both rooms. On the step onto its threshold,
+## keep visible loot clear of the HUD without reacting to hover or to
+## changes in vision while standing still. Leave the normal leash in charge.
+func _doorway_clearance(target: Vector2, window: Vector2) -> float:
+	var size := camera.zoom * TILE
+	var nudge := 0.0
+	for cell: Vector2i in state.wayfinding.visible_items:
+		var center := window * 0.5 + (ActorLayer.cell_center(cell) - target) * camera.zoom
+		var rect := Rect2(center - size * 0.5, size)
+		for panel: Rect2 in [left_panel, right_panel]:
+			if panel.has_area() and panel.grow(6).intersects(rect):
+				nudge = maxf(nudge, panel.end.y + 8.0 - rect.position.y)
+	return minf(nudge, 1.5 * size.y) / camera.zoom.y
 
 
 ## Keep the room between the HUD corners or below them. At a large
@@ -806,10 +824,21 @@ func _draw_hover() -> void:
 		hover_marker.draw_polyline(PackedVector2Array([at + Vector2(6 * d.x, 0), at, at + Vector2(0, 6 * d.y)]), color, 1.5)
 	if can_walk and _run_preview and _hovered != state.map.hero:
 		# The click picks a direction, not a destination.
-		var step := Vector2(InputRouter.aim_step(_hovered - state.map.hero))
+		var heading := InputRouter.aim_step(_hovered - state.map.hero)
+		var step := Vector2(heading)
 		var forward := step.normalized()
 		var side := forward.orthogonal() * 4.5
 		var edge := ActorLayer.cell_center(state.map.hero) + step * TILE * 0.5
+		# The small chevrons describe the mapped stretch. Fade before
+		# the edge and leave the last square free for its footprint.
+		var known := state.wayfinding.run_corridor(heading)
+		for i in range(1, known.size() - 1):
+			var center := ActorLayer.cell_center(known[i])
+			var base := center - forward * 1.5
+			var points := PackedVector2Array([base + side * 0.65, center + forward * 1.5, base - side * 0.65])
+			var strength := minf(0.95, (known.size() - 1 - i) * 0.29)
+			hover_marker.draw_polyline(points, Color(Color("081115"), strength), 3.2, true)
+			hover_marker.draw_polyline(points, Color(UiTheme.GOLD, strength), 1.6, true)
 		for gap: float in [4.0, 9.0]:
 			var tip := edge + gap * forward
 			var base := tip - forward * 3.8

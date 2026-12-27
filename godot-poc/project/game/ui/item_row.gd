@@ -92,6 +92,38 @@ func setup_item(p_item: Dictionary, state: GameState = null) -> void:
 	set_price(ItemText.price(item))
 
 
+static func ammunition_line(info: Dictionary, show_weapon := false) -> HBoxContainer:
+	var line := HBoxContainer.new()
+	line.name = "Ammunition"
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_theme_constant_override("separation", 8)
+	var icon := TextureRect.new()
+	icon.texture = TileResolver.shared().texture(info.icon)
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2(26, 26)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_child(icon)
+	var title := ItemText.sentence(info.kind) + "  ·  " if show_weapon else ""
+	var label := UiTheme.caption(title + str(info.text), UiTheme.WARN if info.empty else UiTheme.TEAL, 18)
+	label.name = "Supply"
+	label.add_theme_font_override("font", UiTheme.bold_font())
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	line.add_child(label)
+	return line
+
+
+func mark_ammunition(kind: String, firing: bool) -> void:
+	var verb := ItemActions.projectile_method(kind, item, firing)
+	var badge := UiTheme.caption(verb, UiTheme.TEAL if verb in ["Fits", "Shoot"] else UiTheme.INK_DIM, 16)
+	badge.name = "Method"
+	badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_name.get_parent().add_child(badge)
+
+
 func setup_menu_entry(entry: Dictionary) -> void:
 	item = entry
 	var selector := int(entry.get("selector", 0))

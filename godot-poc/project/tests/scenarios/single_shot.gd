@@ -100,6 +100,8 @@ func _bow(number_pad: bool) -> void:
 	await wait_for_command_prompt()
 	await get_tree().create_timer(0.35).timeout
 	await click_control(pack.gear.buttons["mainHand"])
+	var replacements := pack._detail.get_children().filter(func(row: Node) -> bool: return row is ItemRow and row.has_meta("equip"))
+	expect(not replacements.any(func(row: ItemRow) -> bool: return "arrow" in ItemText.display_name(row.item)), "compatible arrows are never offered as replacements for the bow")
 	await screenshot("empty-quiver")
 	var ready := pack._detail.find_child("Action_ready-ammo", true, false) as Button
 	if not expect(ready != null and ItemActions.primary(bow, state).id == "ready-ammo", "empty bow offers to choose ammunition"):

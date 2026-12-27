@@ -774,6 +774,9 @@ func _show_detail(item: Dictionary) -> void:
 		state_label.add_theme_color_override("font_color", UiTheme.GOLD)
 		names.add_child(state_label)
 	_detail.add_child(_facts_box(item))
+	var ammunition := ItemActions.ammunition(item, screen.state)
+	if not ammunition.is_empty():
+		_detail.add_child(ItemRow.ammunition_line(ammunition))
 	if _pick_quick >= 0:
 		var verb := QuickItems.verb(ItemActions.primary(item, screen.state))
 		var bind_button := _action_button("Pin %s to %s" % [verb, _quick_name(_pick_quick)], _pick_item.bind(item))
@@ -866,7 +869,7 @@ func _show_detail(item: Dictionary) -> void:
 			# new player drink, read or wear something unidentified.
 			if not unknown:
 				UiTheme.accent_button(button)
-			button.custom_minimum_size.y = 44 if compact else 48
+			button.custom_minimum_size.y = 40 if compact else 48
 		if danger != "":
 			button.add_theme_color_override("font_color", UiTheme.WARN if danger == "caution" else UiTheme.BAD)
 		line.add_child(button)
@@ -895,10 +898,10 @@ func _show_detail(item: Dictionary) -> void:
 		(organize if organize else _detail).add_child(slot_button)
 
 
-static func _action_button(text: String, action: Callable) -> Button:
+func _action_button(text: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
-	button.custom_minimum_size.y = 38
+	button.custom_minimum_size.y = 34 if screen.get_viewport().get_visible_rect().size.y < 658 else 38
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	button.pressed.connect(action)
 	return button
@@ -1079,6 +1082,9 @@ func _show_slot(slot: String) -> void:
 		row.set_drag_forwarding(_drag_pack.bind(row, current, slot), Callable(), Callable())
 		_detail.add_child(row)
 		_detail.add_child(_facts_box(current, true))
+		var ammunition := ItemActions.ammunition(current, screen.state)
+		if not ammunition.is_empty():
+			_detail.add_child(ItemRow.ammunition_line(ammunition))
 		if slot in ["mainHand", "alternate", "quiver"]:
 			for action in ItemActions.for_item(current, screen.state):
 				if action.id in ["swap", "pair", "unpair", "fire", "fire-one", "ready-ammo"]:
@@ -1098,10 +1104,15 @@ func _show_slot(slot: String) -> void:
 	_layer_note(slot)
 	_detail.add_child(HSeparator.new())
 	var replace := slot == "mainHand" and not current.is_empty()
+	var launcher := ItemActions.launcher(current) if replace else ""
 	_detail.add_child(UiTheme.section("Wield instead" if replace else "Equip from pack"))
 	var count := 0
 	for item in screen.state.inventory:
 		if not GearBoard.fits(slot, item):
+			continue
+		# Clicking ammunition here would wield it in place of the launcher.
+		# Keep it in the quiver chooser. Manual wield and dragging still work.
+		if launcher != "" and ItemActions._fits_launcher(launcher, item):
 			continue
 		count += 1
 		var row := ItemRow.new()

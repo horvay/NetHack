@@ -418,6 +418,23 @@ func remember_pets(map: MapModel, turn: int, names: Dictionary) -> void:
 			_recent_pets[actor] = memory.who
 
 
+## The part of a straight corridor the player can already trace.
+## This is not a move count. A native run can stop earlier or continue
+## as more of the corridor comes into view.
+func run_corridor(step: Vector2i) -> Array[Vector2i]:
+	var known: Array[Vector2i] = []
+	if threatened or step not in CARDINAL or not _ground.has(_here):
+		return known
+	var side := Vector2i(-step.y, step.x)
+	var at := _here + step
+	while _ground.get(at) == Terrain.Kind.CORRIDOR and not _blocked.has(at):
+		if _ground.has(at + side) or _ground.has(at - side) or doors.has(at + side) or doors.has(at - side):
+			break
+		known.append(at)
+		at += step
+	return known
+
+
 ## A straight, known approach to a marked corridor end. Running is an
 ## explicit option. Only the engine decides what lies past the marker.
 func passage_ahead(step: Vector2i) -> Vector2i:
