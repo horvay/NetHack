@@ -95,6 +95,9 @@ def main() -> int:
         if override.stem == "lamp-lit":
             # A visual state shared by unknown lamps, oil lamps and magic lamps.
             assets["lamp-lit"] = dict(assets["lamp"], name="Lit lamp")
+        elif override.stem == "inventory-action-icon":
+            # The hero's pack is a UI control. A sack is an item inside it.
+            assets[override.stem] = dict(assets["pickup-action-icon"], name="Inventory action icon")
         # Only replace an existing portrait. Its map sprite and the
         # shared Electron tiles keep their own filenames and artwork.
         portrait_id = override.stem.removesuffix(".portrait")

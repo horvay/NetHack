@@ -3881,6 +3881,12 @@
    "workflow": "qwen-b70",
    "workflowLabel": "godot-audit-regen-qwen"
   },
+  "inventory-action-icon": {
+   "category": "ui-status-overlays",
+   "name": "Inventory action icon",
+   "workflow": "asset-generation/workflows/krea2_basic_rem-background.json",
+   "workflowLabel": "transparent-rmbg-coherent-restart"
+  },
   "inventory-selected-item-highlight": {
    "category": "ui-status-overlays",
    "name": "Inventory selected item highlight",
