@@ -17,7 +17,7 @@ var _summary: Label
 var _scroll: ScrollContainer
 
 const CATEGORY_ART := {
-	"All": "book-of-the-dead", "Items": "sack", "Equipment": "armor-class-icon",
+	"All": "book-of-the-dead", "Items": "inventory-action-icon", "Equipment": "armor-class-icon",
 	"Magic": "spellbook-class-icon", "Dungeon": "stairs-down-action-icon",
 	"Character": "lenses", "Game": "brass-lantern"
 }

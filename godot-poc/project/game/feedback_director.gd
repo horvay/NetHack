@@ -11,6 +11,7 @@ var _hp_change := 0
 var _hp_label: Node2D
 var _last_xp := -1
 var _last_gold := -1
+var _gold_label: Node2D
 var _stepped := false
 var _vignette: ColorRect
 var _last_command_dir := Vector2i.ZERO
@@ -67,7 +68,12 @@ func _finish_gold() -> void:
 	var gold := screen.state.status.number(StatusModel.Field.GOLD, -1)
 	var hero := screen.state.map.hero
 	if _last_gold >= 0 and gold > _last_gold and hero.x >= 0:
-		screen.world.floaters.float_text(hero, "+%d" % (gold - _last_gold), UiTheme.GOLD, 13, TileResolver.shared().texture("gold-piece"))
+		# Consecutive piles can be one square apart. Retire the previous
+		# label before its coins obscure the next amount.
+		if is_instance_valid(_gold_label) and not _gold_label.is_queued_for_deletion():
+			_gold_label.hide()
+			_gold_label.queue_free()
+		_gold_label = screen.world.floaters.float_text(hero, "+%d" % (gold - _last_gold), UiTheme.GOLD, 13, TileResolver.shared().texture("gold-piece"))
 	elif _stepped and not screen.state.map.blind and not screen.state.wayfinding.threatened:
 		# Native travel usually leaves gold on the floor. Only the
 		# current pile, never the clicked destination, proves it is here.
@@ -417,6 +423,22 @@ func _place_callout() -> void:
 				and not area.intersects(screen.hud.minimap.get_global_rect()):
 			x = outside.x
 			y = outside.y
+	# At high UI scale the picture tip can extend into the margin
+	# above a wall. Use that margin before covering a tally or the hint.
+	var tip := screen.hud.exploration_tip
+	if tip.is_visible_in_tree():
+		var hint := tip.get_global_rect().grow(4)
+		var bounds := Rect2(10, 10, view.x - 20, view.y - 130)
+		var tile := Rect2(at, Vector2.ZERO).grow(offset - 10)
+		if hint.intersects(Rect2(Vector2(x, y), _callout.size)):
+			for candidate: Vector2 in [Vector2(x, hint.end.y), Vector2(x, at.y + offset),
+					Vector2(at.x + offset, at.y - _callout.size.y / 2), Vector2(at.x - offset - _callout.size.x, at.y - _callout.size.y / 2)]:
+				var area := Rect2(candidate, _callout.size)
+				if bounds.encloses(area) and not area.intersects(hint) and not area.intersects(tile) and not area.intersects(hero_box) \
+						and not area.intersects(screen.hud.hero_card.get_global_rect()) and not area.intersects(screen.hud.minimap.get_global_rect()):
+					x = candidate.x
+					y = candidate.y
+					break
 	_callout.position = Vector2(clampf(x, 10, view.x - _callout.size.x - 10), clampf(y, 10, view.y - _callout.size.y - 10))
 	_callout.visible = not screen.dialogs.owns_input() and not screen.hud.inspector.visible
 

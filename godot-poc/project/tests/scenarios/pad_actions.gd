@@ -25,7 +25,8 @@ func run() -> void:
 	if not expect(ask != null and game.state.status.turn() == turn, "unlocking still waits for the real confirmation"):
 		return
 	var labels := ask.body.find_children("*", "Button", true, false).map(func(b: Button) -> String: return b.text)
-	expect(labels == ["Yes", "No", "Cancel"] and ask.footer.get_child_count() > 0, "the question uses pad labels (%s)" % str(labels))
+	expect(labels == ["Unlock", "Cancel"] and ask.footer.get_child_count() > 0, "the pad shows just the lock action and Cancel (%s)" % str(labels))
+	expect(ask.choices == ["y", "n", "q"] and ask.default_choice == "q", "the native answers and safe default remain available")
 	await screenshot("confirm")
 	mark()
 	await press_pad(JOY_BUTTON_B)
@@ -42,7 +43,7 @@ func run() -> void:
 	await press_pad(JOY_BUTTON_A)
 	await wait_for_command_prompt()
 	await get_tree().create_timer(0.4).timeout
-	if not expect(_primary("loot"), "A moves to Open container after the key succeeds"):
+	if not expect(_primary("loot"), "A moves to the Open action after the key succeeds"):
 		return
 	await screenshot("unlocked")
 	await press_pad(JOY_BUTTON_A, 0.7)

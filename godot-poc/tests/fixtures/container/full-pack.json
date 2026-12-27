@@ -1,0 +1,23 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "container/full-pack",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": { "safeAreaAroundHero": 3, "lit": true, "suppressAdjacentMonsters": true, "pet": "none" },
+  "ground": [
+    { "at": "hero", "object": {
+      "typeId": "CHEST", "locked": false, "trap": "none",
+      "contents": [{ "typeId": "CROSSBOW_BOLT", "quantity": 12, "beatitude": "uncursed" }]
+    } }
+  ],
+  "monsters": [],
+  "inventory": [
+    { "typeId": "CROSSBOW", "beatitude": "uncursed", "equipped": "wielded" },
+    { "typeId": "SACK", "locked": false, "trap": "none", "contents": [] },
+    { "typeId": "BAG_OF_HOLDING", "locked": false, "trap": "none", "contents": [] },
+    { "typeId": "BAG_OF_TRICKS", "identityKnown": true, "charges": 4 },
+    { "typeId": "SCR_IDENTIFY", "identityKnown": true, "beatitude": "uncursed" },
+    { "typeId": "SKELETON_KEY", "identityKnown": true }
+  ],
+  "expectedPublicFacts": { "contextActions": ["open-container"], "containerRows": ["12 crossbow bolts"] }
+}

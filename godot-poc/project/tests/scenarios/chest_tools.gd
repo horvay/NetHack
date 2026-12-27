@@ -15,6 +15,7 @@ func run() -> void:
 		return
 	var pile := state.map.pile(state.map.hero)
 	expect(pile.size() == 1 and not "locked" in pile[0].displayName, "the first pile discloses no lock")
+	expect(TerrainLayer.box_mark(pile[0]).is_empty(), "the sprite does not reveal an unknown lock")
 	var open_point := open.get_global_rect().get_center()
 	await screenshot("untried")
 	mark()
@@ -25,7 +26,7 @@ func run() -> void:
 	note("after loot %s" % str(state.map.pile(state.map.hero)).left(130))
 	var locked := _button("locked-box")
 	await screenshot("discovered")
-	if not expect(locked != null and _button("loot") == null, "Open container changes to Locked chest"):
+	if not expect(locked != null and _button("loot") == null, "Open chest changes to Locked chest"):
 		return
 	expect(locked.icon == ItemText.icon(pile[0], state), "the unopened chest keeps its own icon without promising a key")
 	expect(locked.get_global_rect().has_point(open_point), "a repeat click explores the lock instead of picking up the chest")
@@ -61,6 +62,13 @@ func run() -> void:
 	if expect(question != null and question._labels.y.contains("Pry"), "the real risk prompt remains in charge"):
 		await press(KEY_ESCAPE)
 		await wait_for_command_prompt()
+		var at := state.map.hero
+		mark()
+		await click_cell(at + Vector2i.RIGHT)
+		await wait_for_command_prompt()
+		await hover_cell(at)
+		expect(state.map.hero != at and TerrainLayer.box_mark(state.map.cell(at)) == "locked", "the lock stays visible after stepping away")
+		await screenshot("known-lock")
 
 
 func _wield(kind: String) -> void:

@@ -61,12 +61,15 @@ func run() -> void:
 	expect(pick.how == ItemPickScreen.PICK_ANY and pick.title_label.text.begins_with("What would you like to identify"), "identify is a pick-any grid (%s)" % pick.title_label.text)
 	if not expect(pick.slots.size() >= 2 and pick._confirm_button.disabled, "Identify needs one explicit choice"):
 		return
+	expect(pick.slots.all(func(s: InventorySlot) -> bool: return s.checkable and not s.is_selected), "all choices start unchecked")
+	await screenshot("choose")
 	await click_control(pick.slots[0])
 	await click_control(pick.slots[1])
 	await get_tree().create_timer(0.2).timeout
 	var before := ItemText.display_name(pick.slots[1].item)
 	expect(pick.slots[1].is_selected and not pick.slots[0].is_selected and pick.picks.size() == 1, "clicking another item replaces the first choice")
 	expect(pick._summary.text == before and not pick._confirm_button.disabled, "the actual choice is named by Identify")
+	expect(pick._detail.text.strip_edges().is_empty(), "the checked item is named only once")
 	var selected_letter := char(int(pick.slots[1].item.selector))
 	await screenshot("identify-picked")
 	await click_control(pick._confirm_button)

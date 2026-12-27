@@ -69,6 +69,8 @@ func run() -> void:
 			var callout := game.feedback._callout
 			expect(is_instance_valid(callout) and "10 turns" in callout.get_child(0).text, "Look reports the effort recorded on this wall")
 			await screenshot("effort")
+			var tip := game.hud.exploration_tip
+			expect(not tip.visible or not tip.get_global_rect().intersects(callout.get_global_rect()), "the wall tally stays clear of its picture tip")
 	note("ended at turn %d, %d doors" % [state.status.turn(), ways.doors.size()])
 	await screenshot("door")
 	expect(ever_searched and not ways.doors.is_empty(), "the native searches uncovered a door")

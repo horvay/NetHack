@@ -6,11 +6,13 @@ extends RefCounted
 ## attitude/status/size, feature and engraving text).
 
 
-static func describe(state: GameState, cell: Vector2i) -> Dictionary:
+static func describe(state: GameState, cell: Vector2i, compact := false) -> Dictionary:
 	var c := state.map.cell(cell)
 	if not state.map.is_explored(cell):
 		return {"title": "Unexplored", "lines": []} if state.map.can_point_at(cell) else {}
 	var title := ""
+	var trap_name := ""
+	var box_detail := ""
 	var lines: Array[String] = []
 	var actor := str(c.get("actorId", ""))
 	var kind := str(c.get("semanticKind", "")).to_lower()
@@ -57,29 +59,43 @@ static func describe(state: GameState, cell: Vector2i) -> Dictionary:
 				title = "Pile · %d stacks" % stacks
 			else:
 				lines.append("A pile of several things")
+		elif compact and not ItemText.box_name(c).is_empty():
+			# Compress only plain public names. Keep prices, nicknames,
+			# danger labels and other qualifiers exactly as NetHack gave them.
+			var box := RegEx.create_from_string(r"^an? (empty )?((?:un)?locked )?(chest|large box|ice box)(?: containing (\d+ items?))?$").search(public_name(c))
+			if box:
+				title = ItemText.sentence(box.get_string(2) + box.get_string(3))
+				box_detail = "Empty" if box.get_string(1) != "" else "Contents unknown"
+				if box.get_string(4) != "":
+					box_detail = box.get_string(4) + " inside"
+				lines.append(box_detail)
 	elif kind == "invisible":
 		# This is a map mark, not proof that the creature is still here.
 		title = "Unseen creature"
 		lines.append("Last known position")
 	elif kind == "trap":
 		title = ItemText.sentence(public_name(c))
-		lines.append("A known trap")
+		if c.get("semanticKnown") == true:
+			trap_name = str(c.get("semanticName", ""))
+		if "trap" not in title.to_lower():
+			lines.append("A known trap")
 	else:
 		title = ItemText.sentence(terrain_name(c))
 	var feature := str(c.get("featureDescription", ""))
 	var is_stair: bool = Terrain.classify(c).cmap in Terrain.STAIRS
-	if actor == "" and state.wayfinding.traps.has(cell) and kind in ["object", "item", "corpse", "statue"] and feature != "":
+	if actor == "" and state.wayfinding.traps.has(cell) and kind in MapModel.FLOOR_ITEMS and feature != "":
 		# A pickup on a revealed trap is a hazard first. Keep the item
 		# visible directly below the trap name, before the other details.
 		lines.push_front(title)
 		title = ItemText.sentence(feature)
+		trap_name = feature
 	elif feature != "" and feature.to_lower() != title.to_lower() and (not is_stair or actor != "" or kind in ["object", "item"]):
 		lines.append(ItemText.sentence(feature))
 	elif TerrainLayer.object_style(c) == "distant":
 		lines.append("Move closer to inspect")
 	elif kind in ["object", "item", "corpse", "statue", "boulder", "trap"]:
 		var ground := str(c.get("backgroundSemanticName", ""))
-		if ground != "" and ground != "stone" and actor == "" and ground.to_lower() != title.to_lower() and not is_stair:
+		if box_detail.is_empty() and ground != "" and ground != "stone" and actor == "" and ground.to_lower() != title.to_lower() and not is_stair:
 			lines.append("On " + ground)
 	var engraving := str(c.get("engravingText", ""))
 	if engraving != "":
@@ -89,7 +105,7 @@ static func describe(state: GameState, cell: Vector2i) -> Dictionary:
 		lines.push_front(state.wayfinding.last_seen[cell])
 	elif not state.map.is_visible(cell) and actor != "hero" and kind != "invisible":
 		lines.append("(remembered — out of sight)")
-	return {"title": title, "lines": lines, "actions": action_labels(state, cell)}
+	return {"title": title, "lines": lines, "actions": action_labels(state, cell), "trap_name": trap_name}
 
 
 static func public_name(c: Dictionary) -> String:

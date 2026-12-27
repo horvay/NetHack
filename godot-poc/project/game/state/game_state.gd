@@ -72,6 +72,7 @@ var _prompt_polymorphed := false
 var debris_here := false
 var inventory: Array = []
 var inventory_revision := 0
+var _new_stack_line := ""
 var extcmd_catalog: Array = []
 var request: Dictionary = {"kind": "busy"}
 var character: Dictionary = {}
@@ -148,6 +149,10 @@ func set_character(spec: String) -> void:
 
 
 func apply(event: Dictionary) -> void:
+	# The pickup message immediately follows its inventory update.
+	# A later identification or equipment message can use the same letter.
+	var added := _new_stack_line
+	_new_stack_line = ""
 	var event_type := str(event.get("eventType", ""))
 	if event_type == "spell.rows" or event_type == "skill.rows":
 		var payload: Dictionary = event.get("payload", {})
@@ -226,7 +231,11 @@ func apply(event: Dictionary) -> void:
 				# Before the first command prompt: what NetHack says if it
 				# refuses to start (shown on the end screen).
 				start_messages.append(str(event.get("text", "")))
-			_add_message(str(event.get("text", "")), 0)
+			var text := str(event.get("text", ""))
+			if not added.is_empty() and text == added + ".":
+				_log(text, 0, false, "Picked up " + text.substr(4))
+			else:
+				_add_message(text, 0)
 		"shim_putmsghistory":
 			if event.has("text"):
 				_log(str(event.get("text", "")), 0, true)
@@ -234,7 +243,10 @@ func apply(event: Dictionary) -> void:
 			if status.apply(event):
 				status_changed.emit()
 		"shim_update_inventory":
-			inventory = event.get("items", [])
+			var updated: Array = event.get("items", [])
+			if prompted and event.get("reason") == 0 and updated.size() == inventory.size() + 1:
+				_new_stack_line = _added_stack(updated)
+			inventory = updated
 			inventory_revision += 1
 			inventory_changed.emit()
 		"bridge_vision":
@@ -575,6 +587,26 @@ func _set_skill_ready(ready: bool, kind := "") -> void:
 
 
 const SQUEEZE_MESSAGE := "However, you can squeeze yourself into a small opening."
+
+
+## Only caption an exact match to a single newly acquired stack.
+## Leave stack merges, equipment changes, money and ambiguous updates
+## to the existing message handling.
+func _added_stack(updated: Array) -> String:
+	var known := {}
+	for item: Dictionary in inventory:
+		known[int(item.get("objectId", 0))] = true
+	var line := ""
+	for item: Dictionary in updated:
+		var id := int(item.get("objectId", 0))
+		if known.has(id):
+			continue
+		if id <= 0 or not line.is_empty() or int(item.get("wornMask", 0)) != 0 or item.get("publicClass") == "coin":
+			return ""
+		line = str(item.get("text", ""))
+		if line.substr(1, 3) != " - ":
+			return ""
+	return line
 
 
 func _add_message(text: String, attr: int) -> void:

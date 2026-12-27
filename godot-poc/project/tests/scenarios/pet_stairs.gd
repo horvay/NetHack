@@ -94,12 +94,17 @@ func run() -> void:
 	mark()
 	await click_control(_action("stairs"))
 	await wait_for_command_prompt()
+	var arrival := state.status.turn()
+	expect(game.hud.action_bar._guarded_press.distance_to(stairs) < 1, "the arrival protects the original stair press")
+	await click_at(stairs)
 	await settle_camera()
+	expect(state.status.turn() == arrival, "a second tap cannot reverse the descent")
 	expect(state.map.depth == 2 and state.pet_names.get(actor) == "Miso", "NetHack brings Miso downstairs")
 	var notice := game.hud.feed._notice
 	expect(not is_instance_valid(notice) or not "last seen" in notice.text, "a pet in sight never gets a separation note")
 	for i in 3:
 		await _wait_once(game.hud.action_bar._buttons.wait)
+	expect(state.map.depth == 2, "the repeated stair click did not queue an ascent")
 	await screenshot("waiting-below")
 
 

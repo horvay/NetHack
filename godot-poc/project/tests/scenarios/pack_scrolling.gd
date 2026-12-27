@@ -20,6 +20,7 @@ func run() -> void:
 	var cloak := pack._slots[1].get_child(0) as Label
 	expect(cloak.get_line_count() == 2 and cloak.get_visible_line_count() == 2, "the entire cloak name can be read")
 	var area := pack._pack.get_global_rect()
+	expect(area.encloses(pack._slots[5].get_global_rect()), "the compact pack shows three complete rows before scrolling")
 	var item := pack._slots[0].item
 	var other := pack._slots[-1].item
 	var from := pack._slots[0].get_global_rect().get_center()

@@ -18,6 +18,10 @@ func run() -> void:
 	expect(game.hud.inspector.title.text.to_lower() == "potion", "only the known item class is shown (%s)" % game.hud.inspector.title.text)
 	await hover_cell(trap)
 	await screenshot("corpse")
+	var minimap := game.hud.minimap
+	expect(minimap._contacts.get(trap) == "item", "only the visible corpse appears on the minimap")
+	var dart := TileResolver.shared().texture("dart-trap")
+	expect(dart != null and game.hud.inspector._icon.texture != dart, "the icon cannot betray a hidden trap")
 	expect("corpse" in game.hud.inspector.title.text.to_lower(), "the gnome is clearly a corpse")
 	mark()
 	await type_text(";")
@@ -41,6 +45,15 @@ func run() -> void:
 	expect(ways.traps.get(trap, -1) == 50 and ways.path_to(trap).is_empty(), "the visible dart trap is excluded from route previews")
 	await hover_cell(trap)
 	await screenshot("revealed-hazard")
+	var card := game.hud.inspector
+	expect(not minimap._contacts.has(trap), "the warning replaces the minimap dot")
+	var hover := InputEventMouseMotion.new()
+	hover.position = minimap.local_of_cell(trap)
+	minimap._on_input(hover)
+	expect(minimap._canvas.tooltip_text == "Dart trap", "the minimap names the revealed danger")
+	expect(card._icon.texture == dart, "the heading uses the known trap art, not the corpse")
+	expect("corpse" in str(CellDescriber.describe(game.state, trap).lines), "the corpse is still listed")
+	expect(not card.get_global_rect().has_point(game.world.screen_of_cell(potion)), "the potion stays in view")
 	expect(game.hud.inspector._intent.text == "Trap options" and game.hud.inspector.title.text == "Dart trap", "the corpse no longer hides the hazard")
 	await click_cell(trap)
 	var options := game.dialogs.active as ContextMenu

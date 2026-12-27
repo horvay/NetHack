@@ -25,10 +25,10 @@ var here: Button
 var guide: Button
 var mode_button: Button
 var run_button: Button
-var rest_count: SpinBox
+var rest_count: RestCounter
 
 const ACTIONS := [
-	{"id": "inventory", "label": "Inventory", "key": "i", "ui": "inventory", "art": "sack", "tip": "Manage your pack, equipment and quick items"},
+	{"id": "inventory", "label": "Inventory", "key": "i", "ui": "inventory", "art": "inventory-action-icon", "tip": "Manage your pack, equipment and quick items"},
 	{"id": "search", "label": "Search", "key": "s", "keys": "s", "art": "brass-lantern", "tip": "Spend one turn searching nearby squares for secrets"},
 	{"id": "wait", "label": "Wait", "key": ".", "keys": ".", "art": "wait-action-icon", "tip": "Stand still for one turn"},
 	{"id": "rest", "label": "Rest", "key": "", "tip": "Rest to recover Health and Power. Danger can interrupt you."},
@@ -341,6 +341,11 @@ func _fit_shortcut(button: Button) -> void:
 	cap.reset_size()
 	cap.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
 	var right := cap.size.x + 16 if cap.visible else 12.0
+	# Reserve the longer wording from the start. Repeating Search and
+	# walking to the next or an earlier wall keep the same two targets.
+	match button.get_meta("action_id", ""):
+		"search-many": button.custom_minimum_size.x = 232.0 + right
+		"next-wall": button.custom_minimum_size.x = 155.0 + right
 	var direction := button.get_node_or_null("Direction") as Control
 	if direction:
 		var half := direction.pivot_offset
@@ -434,23 +439,10 @@ func _mode_arrow() -> void:
 
 
 func _add_rest_count(stack: VBoxContainer) -> void:
-	rest_count = SpinBox.new()
-	rest_count.min_value = 1
-	rest_count.max_value = 999
-	rest_count.value = 20
-	rest_count.custom_arrow_step = 5
-	rest_count.suffix = "turns"
-	rest_count.custom_minimum_size = Vector2(102, 36)
-	rest_count.tooltip_text = "Set how many turns to rest with the arrows or scroll wheel"
-	rest_count.focus_mode = Control.FOCUS_NONE
-	var line := rest_count.get_line_edit()
-	line.add_theme_font_size_override("font_size", 16)
-	line.editable = false
-	line.add_theme_stylebox_override("read_only", UiTheme.inset_style(5))
-	line.add_theme_color_override("font_uneditable_color", UiTheme.INK)
-	line.focus_mode = Control.FOCUS_NONE
-	line.mouse_filter = Control.MOUSE_FILTER_PASS
+	rest_count = RestCounter.new()
 	stack.add_child(rest_count)
+	for button in [rest_count.less, rest_count.count, rest_count.more]:
+		button.mouse_entered.connect(screen.input_router.clear_hover)
 
 
 var _tip_covered := false
@@ -548,7 +540,8 @@ var _route_press := Vector2.INF
 func _remember_press(event: InputEvent, button: Button) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var point: Vector2 = button.get_global_transform() * event.position
-		if button == landmarks.walk or button == landmarks.back or (landmarks.visible and button.get_meta("action_id", "") == "pickup"):
+		if button == landmarks.walk or button == landmarks.back or button.get_meta("action_id", "") == "stairs" \
+				or (landmarks.visible and button.get_meta("action_id", "") == "pickup"):
 			guard_repeat(point)
 		elif button.get_meta("action_id") == "struggle":
 			_guarded_press = point
@@ -869,6 +862,11 @@ func _refresh_context() -> void:
 	var unique_route := actions.filter(func(a: Dictionary) -> bool: return a.id in ["follow", "bend", "next-wall"]).size() == 1
 	var on_stairs := actions.any(func(a: Dictionary) -> bool: return a.id == "stairs")
 	var searching := actions.any(func(a: Dictionary) -> bool: return a.id == "search-many")
+	# Keep Pick up beside Open for a box, or by My tile for food.
+	var opening := actions.any(func(a: Dictionary) -> bool: return a.id in ["loot", "locked-box"])
+	var anchor_id := "stairs" if on_stairs else "search-many" if searching else "pickup"
+	if opening and anchor_id == "pickup":
+		anchor_id = ""
 	for action in actions:
 		var danger := str(action.get("danger", ""))
 		var accent := danger == ""
@@ -876,7 +874,7 @@ func _refresh_context() -> void:
 			accent = action.id == "wait-pet"
 		elif on_stairs and not searching_room:
 			accent = action.id == "stairs"
-		elif searching_room and action.id == "stairs":
+		elif (searching_room and action.id == "stairs") or (opening and action.id == "pickup"):
 			accent = false
 		elif action.id in ["search-many", "next-wall", "pass-pet"]:
 			accent = action.primary
@@ -886,6 +884,8 @@ func _refresh_context() -> void:
 			button.custom_minimum_size.x = 184
 		var art := str(ACTION_ART.get(action.id, ""))
 		if action.id == "stairs":
+			# The return staircase can appear under the very same pointer.
+			button.gui_input.connect(_remember_press.bind(button))
 			if action.has("usual_label"):
 				button.tooltip_text = action.tip
 				button.add_theme_color_override("font_color", UiTheme.WARN)
@@ -947,7 +947,10 @@ func _refresh_context() -> void:
 			button.gui_input.connect(_remember_press.bind(button))
 		if action.id == "pickup" and pile.size() == 1 and int(pile[0].get("objectId", 0)) > 0:
 			button.set_meta("floor_id", int(pile[0].objectId))
-			button.icon = ItemText.icon(pile[0], state)
+			# Reserve the container picture for Open. Keep the pickup arrow
+			# on the separate action that carries the entire box.
+			if not opening:
+				button.icon = ItemText.icon(pile[0], state)
 			var description := ItemText.display_name(pile[0]) + "\nClick to pick up or drag to a quick slot to pin"
 			# A Struggle button can turn into a pickup beneath the
 			# pointer. Wait for the pointer to return before covering the dock.
@@ -1005,9 +1008,7 @@ func _refresh_context() -> void:
 			# The pet may step alongside between two clicks. Reserve the
 			# usual width so the controls do not slide across the pointer.
 			button.custom_minimum_size.x = 242
-		# Keep the counted search still as loot is picked up at a wall.
-		# Elsewhere, keep pickup beside My tile when a ration adds Eat.
-		if action.id == "stairs" or (not on_stairs and action.id == ("search-many" if searching else "pickup")):
+		if action.id == anchor_id:
 			anchored = button
 		if Motion.enabled():
 			button.modulate.a = 0.0

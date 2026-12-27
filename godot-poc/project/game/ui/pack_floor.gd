@@ -11,6 +11,11 @@ var screen: GameScreen
 var items: HBoxContainer
 var title: Label
 var manage: Button
+var compact := false:
+	set(value):
+		compact = value
+		if items:
+			_layout(screen.state.map.pile(screen.state.map.hero).size())
 
 
 func setup(game_screen: GameScreen) -> void:
@@ -44,12 +49,19 @@ func _on_pile(cell: Vector2i) -> void:
 		refresh()
 
 
+func _layout(count: int) -> void:
+	# Keep the whole strip as a drop target. On a short screen the empty
+	# floor can share a single line with the button for managing stacks.
+	items.visible = count > 0 or not compact
+	title.text = "Drop here" if not items.visible else "At your feet" if count == 0 else "At your feet  ·  %d" % count
+
+
 func refresh() -> void:
 	for child in items.get_children():
 		items.remove_child(child)
 		child.queue_free()
 	var pile := screen.state.map.pile(screen.state.map.hero)
-	title.text = "At your feet" if pile.is_empty() else "At your feet  ·  %d" % pile.size()
+	_layout(pile.size())
 	if pile.is_empty():
 		var text := UiTheme.caption("Drop items here")
 		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL

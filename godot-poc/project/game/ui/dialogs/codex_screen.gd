@@ -112,7 +112,7 @@ func _build(count: int) -> void:
 		button.toggle_mode = true
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.custom_minimum_size.y = 45
-		UiTheme.icon_button(button, "sack" if i == -1 else CATEGORY_ART.get(groups[i].symbol, "crystal-ball"), 30)
+		UiTheme.icon_button(button, "inventory-action-icon" if i == -1 else CATEGORY_ART.get(groups[i].symbol, "crystal-ball"), 30)
 		button.pressed.connect(_select.bind(i))
 		list.add_child(button)
 		_buttons.append(button)

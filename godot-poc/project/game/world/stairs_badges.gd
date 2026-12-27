@@ -62,7 +62,7 @@ func _draw() -> void:
 			# stays empty, even if there is actually a turn or wall.
 			var direction := state.wayfinding.passage_direction(pos)
 			var cell := state.map.cell(pos)
-			var item: bool = cell.get("semanticKind", "") in ["object", "item", "corpse", "statue"]
+			var item: bool = cell.get("semanticKind", "") in MapModel.FLOOR_ITEMS
 			var occupied: bool = item or Terrain.classify(cell).kind in [Terrain.Kind.DOORWAY, Terrain.Kind.DOOR_OPEN]
 			var center := ActorLayer.cell_center(pos)
 			# An object often extends down to the floor. Use the top

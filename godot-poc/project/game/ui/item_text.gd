@@ -16,6 +16,24 @@ static func display_name(item: Dictionary) -> String:
 	return text
 
 
+## A single visible box can be opened or picked up. Keep a generic
+## action for unidentified bags and choices involving several containers.
+static func box_name(item: Dictionary) -> String:
+	if not item.get("semanticKnown", false) or item.get("semanticKind") not in ["object", "item"]:
+		return ""
+	match item.get("semanticName"):
+		"chest": return "chest"
+		"large box": return "box"
+		"ice box": return "ice box"
+	return ""
+
+
+## A nickname like "empty locked chest" carries no information about
+## traps, locks or contents. Use the same public words on the map and bar.
+static func box_description(item: Dictionary) -> String:
+	return str(item.get("displayName", "")).get_slice(" named ", 0).get_slice(" called ", 0)
+
+
 ## First letter upper-cased, everything else untouched. (String.capitalize
 ## title-cases every word and eats underscores: "potion of see invisible"
 ## would become "Potion Of See Invisible".)

@@ -203,6 +203,7 @@ func _build_pack() -> Control:
 	_grid.add_theme_constant_override("h_separation", 7)
 	_grid.add_theme_constant_override("v_separation", 7)
 	_pack.add_child(_grid)
+	_pack.resized.connect(_fit_pack_rows)
 	for surface in [backing, _pack, _grid]:
 		surface.set_drag_forwarding(Callable(), _can_drop_in_pack, _drop_in_pack)
 	floor_strip = PackFloor.new()
@@ -244,6 +245,7 @@ func _fit() -> void:
 	_right.add_theme_stylebox_override("panel", UiTheme.inset_style(10 if compact else 14))
 	_detail.add_theme_constant_override("separation", 4 if compact else 9)
 	var available := w - _left.custom_minimum_size.x - _right.custom_minimum_size.x - 108
+	floor_strip.compact = compact
 	_grid.columns = clampi(floori(available / 130), 2, 5)
 	_link_pack_rows()
 	_filter.custom_minimum_size.x = 148 if w < 1300 else 180
@@ -487,11 +489,22 @@ func _rebuild() -> void:
 	if items.is_empty():
 		var empty := UiTheme.caption("Empty pack" if screen.state.inventory.is_empty() else "No matches")
 		_grid.add_child(empty)
+	_fit_pack_rows()
 	_link_pack_rows()
 	if selected_slot != "":
 		_show_slot(selected_slot)
 	else:
 		_select(_slots[0].item if keep.is_empty() and not _slots.is_empty() else keep)
+
+
+## If a third row almost fits, shrink the icon area rather than hiding
+## the last few items. Letter positions and two-line names stay intact.
+func _fit_pack_rows() -> void:
+	var third := floorf((_pack.size.y - 2 * _grid.get_theme_constant("v_separation")) / 3.0)
+	var height := third if third >= 106 and third < 126 else 126.0
+	for slot in _grid.get_children():
+		if slot is InventorySlot or slot is Panel:
+			slot.custom_minimum_size.y = height
 
 
 ## Geometry alone can send Down across an empty pack to an unrelated

@@ -47,8 +47,23 @@ func run() -> void:
 	await _step(KEY_PAGEUP)
 	expect(not tip.visible and Settings.load_or_default().seen_tips.has("doorways"), "dismissed tip never repeats")
 	expect(not app.settings.seen_tips.has("secrets"), "the hidden-door hint is still available")
-	await _step(KEY_UP)
-	for i in 3:
+	# The same diagonal with the pointer previews one legal step.
+	await hover_cell(door)
+	var inspector := game.hud.inspector
+	expect(inspector._intent.text == "Line up with door ↑" and inspector._route == [at + Vector2i.UP], "the hover previews the exact approach")
+	await screenshot("line-up")
+	mark()
+	await click_cell(door)
+	await wait_for_command_prompt()
+	await settle_camera()
+	expect(map.hero == at + Vector2i.UP and game.state.status.turn() == turn + 1, "the first click lines up without entering")
+	await screenshot("straight-on")
+	mark()
+	await click_cell(door)
+	await wait_for_command_prompt()
+	await settle_camera()
+	expect(map.hero == door and game.state.status.turn() == turn + 2, "the next click steps through normally")
+	for i in 2:
 		await _step(KEY_RIGHT)
 	for i in 3:
 		await _step(KEY_DOWN)
@@ -97,6 +112,9 @@ func run() -> void:
 	for i in 2:
 		for key in [KEY_RIGHT, KEY_DOWN, KEY_LEFT, KEY_UP]:
 			await _step(key)
+			var amounts := game.world.floaters.get_children().filter(func(node: Node) -> bool:
+				return node.has_meta("number_at") and not node.is_queued_for_deletion() and node.visible)
+			expect(amounts.size() <= 1, "successive pickups do not overlap")
 	await screenshot("two-by-two")
 	expect(game.state.status.number(StatusModel.Field.GOLD) >= 222, "actually walked over all four piles")
 	expect(not ways.stalled and not app.settings.seen_tips.has("secrets"), "no secret-door hint in a room shaped like a vault")

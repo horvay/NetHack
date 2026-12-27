@@ -30,6 +30,7 @@ func run() -> void:
 	await hover_cell(pos)
 	await get_tree().create_timer(0.6).timeout
 	await screenshot("stone-and-living")
+	expect(game.hud.minimap._contacts.get(pos) == "item" and game.hud.minimap._contacts.get(pos + Vector2i.RIGHT) != "item", "only the statue has a loot dot")
 	var carving := resolver.statue_texture(id)
 	expect(game.hud.inspector._icon.texture == carving, "hover shows the sculpture")
 	expect(TerrainLayer.object_style({"semanticKind": "object", "text": "b - an apple named statue of a dog"}) == "plain", "a nickname cannot turn fruit into stone")

@@ -85,7 +85,7 @@ func setup(game_screen: GameScreen, p_request: Dictionary) -> void:
 			var risk := UiTheme.caption("The water can scald you." if sink else "May summon monsters.", UiTheme.WARN, 19)
 			risk.name = "SinkRisk" if sink else "FountainRisk"
 			body.add_child(risk)
-		_build_choices()
+		_build_choices(text)
 	var cancel: Button = null
 	# Cancel only when no answer already says "no" (Esc still cancels).
 	if item_mode or not (choices.has("n") or choices.has("q")):
@@ -107,6 +107,14 @@ static func _is_floor_meal(question: String) -> bool:
 	return question.ends_with(" here; eat it?") or question.ends_with(" here; eat one?")
 
 
+static func is_box_lock(question: String) -> bool:
+	return question.ends_with(" here; unlock it?") or question.ends_with(" here; lock it?") or question.ends_with(" here; pick its lock?")
+
+
+static func _is_direct_lock(question: String) -> bool:
+	return question in ["unlock it?", "lock it?"] or question.begins_with("unlock it with ") or question.begins_with("lock it with ")
+
+
 ## Answer labels that say what each letter does for this question (shop
 ## offers and bills read very differently from a plain yes/no).
 static func labels_for(question: String) -> Dictionary:
@@ -122,6 +130,11 @@ static func labels_for(question: String) -> Dictionary:
 		labels.merge({"y": "End run", "n": "Keep playing"}, true)
 	elif q == "really save?":
 		labels.merge({"y": "Save and exit", "n": "Keep playing"}, true)
+	elif is_box_lock(q):
+		labels.y = "Pick lock" if q.ends_with("pick its lock?") else "Unlock" if q.ends_with("unlock it?") else "Lock"
+		labels.n = "Skip box"
+	elif _is_direct_lock(q):
+		labels.y = "Unlock" if q.begins_with("unlock") else "Lock"
 	elif q.ends_with("here; force its lock?"):
 		labels.merge({"y": "Force lock", "n": "Skip", "q": "Cancel"}, true)
 	elif q.ends_with("check it for traps?"):
@@ -199,7 +212,7 @@ static func expand_selectors(text: String) -> Array[String]:
 	return result
 
 
-func _build_choices() -> void:
+func _build_choices(question: String) -> void:
 	var grid := HFlowContainer.new()
 	grid.alignment = FlowContainer.ALIGNMENT_END
 	grid.add_theme_constant_override("h_separation", 8)
@@ -210,7 +223,16 @@ func _build_choices() -> void:
 	var displayed := choices.duplicate()
 	if _trap_step:
 		displayed.reverse()
-	elif request.get("query") == "Disarm it?" and displayed == ["y", "n", "q"]:
+	elif displayed == ["y", "n", "q"] and default_choice == "q" and is_box_lock(question):
+		# Unlike Cancel, n tries the next box and can spend a turn.
+		# Ignore loose items and bags when deciding whether to offer Skip.
+		var boxes := screen.state.map.pile(screen.state.map.hero).filter(func(item: Dictionary) -> bool:
+			return item.get("semanticName") in ["chest", "large box"])
+		if boxes.size() <= screen.dialogs.skipped_boxes + 1:
+			displayed.erase("n")
+	elif displayed == ["y", "n", "q"] and default_choice == "q" and _is_direct_lock(question):
+		displayed.erase("n")
+	elif question == "disarm it?" and displayed == ["y", "n", "q"]:
 		# After discovery, n and q both leave the trap in place.
 		# Both manual keys still work. Keep the engine's default.
 		displayed.erase("n")

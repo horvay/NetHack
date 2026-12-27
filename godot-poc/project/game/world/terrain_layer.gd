@@ -282,14 +282,44 @@ func _draw_object(cell: Dictionary, pos: Vector2i, rect: Rect2, feature: String)
 		_:
 			# Leave a gutter around loot so the figure standing next to it
 			# reads first. Large obstacles still occupy their full square.
-			var inset := 1 if main in ["boulder", "chest", "large-box"] else 4
+			var inset := 1 if main in ["boulder", "chest", "large-box", "ice-box"] else 4
 			var item_rect := rect.grow(-inset)
+			if cell.get("semanticKind") == "trap":
+				# Leave the top left clear for the warning triangle.
+				item_rect.position += Vector2(3, 3)
 			draw_texture_rect(tex, Rect2(item_rect.position + Vector2.DOWN, item_rect.size), false, Color(0, 0, 0, 0.45))
-			draw_texture_rect(tex, item_rect, false)
+			# An empty box on top does not mean the whole pile is empty.
+			var mark := box_mark(cell) if not several and main in ["chest", "large-box", "ice-box"] else ""
+			draw_texture_rect(tex, item_rect, false, Color("acb7bf") if mark == "empty" else Color.WHITE)
+			if not mark.is_empty():
+				_draw_box_mark(rect.position + Vector2(25, 25), mark)
 	if several and pos != state.map.hero:
 		# The skull, unknown-item mark and stairs use the top right.
 		var below := style in ["corpse", "distant"] or feature != ""
 		draw_pile_badge(self, Vector2(pos * TILE) + Vector2(TILE - 5.5, TILE - 5.5 if below else 5.5), pile.size())
+
+
+## Use only NetHack's public description. A player-given name such
+## as "empty" says nothing about the contents.
+static func box_mark(cell: Dictionary) -> String:
+	if ItemText.box_name(cell).is_empty():
+		return ""
+	var label := ItemText.box_description(cell)
+	if " locked " in label:
+		return "locked"
+	if " empty " in label and " trapped " not in label:
+		return "empty"
+	return ""
+
+
+func _draw_box_mark(at: Vector2, mark: String) -> void:
+	draw_circle(at, 6.0, Color("0b151f"), true, -1, true)
+	if mark == "locked":
+		draw_arc(at + Vector2.UP, 2.0, PI, TAU, 12, UiTheme.GOLD, 1.5, true)
+		draw_rect(Rect2(at - Vector2(3, 1), Vector2(6, 4)), UiTheme.GOLD)
+		draw_circle(at + Vector2.DOWN, 0.85, UiTheme.WELL)
+	else:
+		draw_polyline(PackedVector2Array([at + Vector2(-3, 0), at + Vector2(-1, 2), at + Vector2(3, -2)]), UiTheme.TEAL, 1.8, true)
 
 
 static func object_style(cell: Dictionary) -> String:

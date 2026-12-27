@@ -6,6 +6,7 @@ extends Button
 
 signal activated(slot: InventorySlot)
 var named_card := false
+var checkable := false
 var selector_available := true:
 	set(value):
 		if selector_available != value:
@@ -101,10 +102,12 @@ func _draw() -> void:
 		"cursed":
 			fill = fill.lerp(ItemText.CURSED, 0.12)
 	style.bg_color = fill
+	if checkable and is_selected:
+		style.bg_color = style.bg_color.lerp(UiTheme.GOLD, 0.16)
 	style.border_color = UiTheme.GOLD if is_selected else frame
 	style.set_border_width_all(2 if is_selected or ItemText.beatitude(item) in ["blessed", "cursed"] else 1)
 	if swap_target or has_focus():
-		style.border_color = UiTheme.TEAL
+		style.border_color = UiTheme.GOLD if checkable and is_selected else UiTheme.TEAL
 		style.set_border_width_all(3)
 	style.set_corner_radius_all(8)
 	style.anti_aliasing = true
@@ -114,7 +117,7 @@ func _draw() -> void:
 	draw_style_box(style, rect)
 	var icon := ItemText.icon(item, state)
 	if icon:
-		var icon_size := 50.0 if named_card else 52.0
+		var icon_size := minf(50.0, size.y - 72.0) if named_card else 52.0
 		var lift := 29.0 if named_card else (8.0 if not ItemText.equip_place(item).is_empty() else 0.0)
 		draw_texture_rect(icon, Rect2((size - Vector2(icon_size, icon_size)) / 2.0 - Vector2(0, lift), Vector2(icon_size, icon_size)), false)
 	var font := UiTheme.bold_font()
@@ -164,3 +167,11 @@ func _draw() -> void:
 		var tw := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, tag_size).x
 		draw_string(font, Vector2((size.x - tw) / 2.0, size.y - 7), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, tag_size,
 			UiTheme.GOLD.lightened(0.3) if place.order < 20 else Color("a9d4ff"))
+	if checkable:
+		# The outline follows keyboard focus. A check is a committed pick.
+		var at := Vector2(7, size.y - (24 if place.is_empty() else 44))
+		var rect_check := Rect2(at, Vector2(17, 17))
+		draw_rect(rect_check, UiTheme.GOLD if is_selected else UiTheme.WELL)
+		draw_rect(rect_check, UiTheme.GOLD if is_selected else UiTheme.INK_DIM, false, 1.8)
+		if is_selected:
+			draw_polyline(PackedVector2Array([at + Vector2(3, 9), at + Vector2(7, 13), at + Vector2(14, 4)]), UiTheme.WELL, 2.5, true)

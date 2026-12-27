@@ -26,10 +26,15 @@ func run() -> void:
 	note("newt's square: %s -> cmap %d" % [pit_cell.get("backgroundSemanticName", ""), pit_info.cmap])
 	expect(pit_info.cmap >= 49 and pit_info.cmap <= 73, "the pit under the newt is known as a trap (%d)" % pit_info.cmap)
 	await screenshot("hero-in-open-door")
-	# Step off (down), then look at the empty door.
-	await press(KEY_DOWN)
+	# Leave by aiming diagonally at the floor to the lower right.
+	await hover_cell(hero + Vector2i(1, 1))
+	expect(game.hud.inspector._intent.text == "Step out of door ↓", "a diagonal exit offers the straight step")
+	await screenshot("step-out")
+	mark()
+	await click_cell(hero + Vector2i(1, 1))
 	await wait_for_command_prompt()
 	await get_tree().create_timer(0.4).timeout
+	expect(game.state.map.hero == hero + Vector2i.DOWN, "one click leaves the doorway without taking a second step")
 	var door_cell := game.state.map.cell(hero)
 	var door_info := Terrain.classify(door_cell)
 	expect(layer._feature_asset(hero, door_info) == "open-horizontal-door", "the same art once she steps off (%s)" % layer._feature_asset(hero, door_info))

@@ -43,6 +43,7 @@ func setup(game_screen: GameScreen) -> void:
 	column.add_child(_intent)
 	_hint = UiTheme.caption("", UiTheme.INK_DIM, 15)
 	column.add_child(_hint)
+	minimum_size_changed.connect(_refit, CONNECT_DEFERRED)
 
 
 func _art(pixels: int) -> TextureRect:
@@ -65,7 +66,7 @@ func _wrap(label: Label, width: int) -> void:
 func show_cell(cell: Vector2i, screen_position: Vector2) -> void:
 	_at = screen_position
 	if cell != _cell:
-		var info := CellDescriber.describe(screen.state, cell)
+		var info := CellDescriber.describe(screen.state, cell, true)
 		if info.is_empty():
 			hide_card()
 			return
@@ -78,7 +79,12 @@ func show_cell(cell: Vector2i, screen_position: Vector2) -> void:
 		var has_icon := str(data.get("actorId", "")) != "" or str(data.get("semanticKind", "")) in ["monster", "object", "item", "pet", "corpse", "statue"]
 		var hero: bool = data.get("actorId", "") == "hero" and resolver.hero_form_asset(data) == ""
 		_icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if hero else CanvasItem.TEXTURE_FILTER_NEAREST
-		if hero:
+		var trap_name: String = info.get("trap_name", "")
+		if not trap_name.is_empty():
+			# The hazard takes the heading even when loot covers it.
+			# Skip the icon if we lack art for this specific trap.
+			_icon.texture = resolver.texture(resolver.asset_for_semantic_name(trap_name, "trap"))
+		elif hero:
 			# The old role tile can show a weapon that's no longer worn.
 			var id := resolver.player_avatar_id(screen.state.character)
 			_icon.texture = HeroPortrait.bust(id, resolver.portrait(id))
@@ -181,7 +187,7 @@ func _show_intent(cell: Vector2i) -> void:
 		var intent := CellActions.click_intent(state, cell)
 		label = str(intent.label)
 		_push = intent.id in ["push", "boulder-options"]
-		if intent.id in ["travel", "approach"]:
+		if intent.id in ["travel", "approach"] or (intent.id == "step" and intent.has("destination")):
 			_route = state.wayfinding.path_to(intent.get("destination", cell))
 			var steps := _route.size()
 			if steps > 1:
@@ -240,6 +246,14 @@ func _show_intent(cell: Vector2i) -> void:
 	_intent.add_theme_color_override("font_color", color)
 
 
+## The first wrapped name can be measured before its label gets any
+## width. Shrink to the actual lines once the containers finish layout.
+func _refit() -> void:
+	if visible and is_inside_tree() and size != get_combined_minimum_size():
+		reset_size()
+		_place()
+
+
 func _place() -> void:
 	var hud := screen.hud
 	var half := 16.0 * screen.world.camera.zoom.x
@@ -261,6 +275,8 @@ func _place() -> void:
 	for panel: Control in [hud.hero_card, hud.minimap, hud.exploration_tip, hud.pile_peek, hud.action_bar._rail, screen.dialogs.banner, screen.danger.panel]:
 		if is_instance_valid(panel) and panel.visible:
 			panels.append(panel.get_global_rect().grow(8))
+	if hud.level_banner.visible and hud.level_banner.modulate.a > 0.0:
+		panels.append(hud.level_banner.get_global_rect().grow(8))
 	# Prefer empty ground to hiding another creature or a way out.
 	var features: Array[Vector2] = []
 	for actor in screen.world.actors.actors.values():
@@ -272,6 +288,12 @@ func _place() -> void:
 		for pos: Vector2i in group:
 			if pos != _cell:
 				features.append(screen.world.screen_of_cell(pos))
+	# A pile snapshot can be absent for an unidentified object.
+	# Leave its visible glyph in view too.
+	var loot: Array[Vector2] = []
+	for pos: Vector2i in ways.visible_items:
+		if pos != _cell:
+			loot.append(screen.world.screen_of_cell(pos))
 	# Anchor to the square so tiny pointer movements don't make a label
 	# change sides. At the edge of the map, leave the path back to the
 	# hero clear too. The last two choices clear all eight search cells.
@@ -309,6 +331,9 @@ func _place() -> void:
 		for center in features:
 			if margin.has_point(center):
 				penalty += 50
+		for center in loot:
+			if margin.has_point(center):
+				penalty += 5
 		for step in _route:
 			if margin.has_point(screen.world.screen_of_cell(step)):
 				penalty += 1

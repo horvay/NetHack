@@ -210,7 +210,7 @@ static func line_up(state: GameState, cell: Vector2i) -> Dictionary:
 		if not InputRouter.in_line(cell - at) or not state.map.is_visible(at) or not state.map.is_explored(at):
 			continue
 		var tile := state.map.cell(at)
-		if tile.get("actorId", "") != "" or tile.get("semanticKind", "") in ["object", "item", "corpse", "statue"]:
+		if tile.get("actorId", "") != "" or tile.get("semanticKind", "") in MapModel.FLOOR_ITEMS:
 			continue
 		if Terrain.classify(tile).kind not in [Terrain.Kind.FLOOR, Terrain.Kind.CORRIDOR] or state.wayfinding.traps.has(at):
 			continue
@@ -306,6 +306,20 @@ static func struggle(state: GameState) -> Dictionary:
 	return {}
 
 
+static func _is_container(data: Dictionary) -> bool:
+	var actions: Array = data.get("actionAffordances", [])
+	return "container" in actions or "box" in actions
+
+
+static func _walk_to_item(data: Dictionary, adjacent: bool) -> String:
+	if _is_container(data):
+		var noun := ItemText.box_name(data)
+		return "Walk to container" if noun.is_empty() else "Walk to " + noun
+	if data.get("char") == "$":
+		return "Step onto gold" if adjacent else "Walk to gold"
+	return "Walk to item"
+
+
 static func _step(state: GameState, cell: Vector2i, primary: bool) -> Dictionary:
 	var data := state.map.cell(cell)
 	if state.wayfinding.traps.has(cell):
@@ -318,18 +332,45 @@ static func _step(state: GameState, cell: Vector2i, primary: bool) -> Dictionary
 		return warning
 	if is_boulder(data) and state.map.is_visible(cell) and not state.map.blind and data.get("actorId", "") == "":
 		return _act("push", "Push boulder", state.direction_key(cell - state.map.hero), true)
+	var doorway := _doorway_step(state, cell, primary)
+	if not doorway.is_empty():
+		return doorway
 	var label := "Step here"
 	if state.can_struggle and data.get("actorId", "") == "" and data.get("semanticKind") != "invisible":
 		label = "Struggle  ·  1 turn"
 	elif data.get("semanticKind") == "invisible":
 		label = "Step or attack"
 	elif str(data.get("semanticKind", "")) in ["item", "object"]:
-		label = "Step onto gold" if str(data.get("char", "")) == "$" else "Walk to item"
+		label = _walk_to_item(data, true)
 	elif Terrain.classify(data).cmap in Terrain.STAIRS:
 		label = "Step onto stairs"
 	elif state.wayfinding.passages.has(cell):
 		label = "Step into passage"
 	return _act("step", label, state.direction_key(cell - state.map.hero), primary)
+
+
+## A diagonal map click through an open door previews a single, visible
+## cardinal step. Never queue the second step or move onto a different item.
+static func _doorway_step(state: GameState, cell: Vector2i, primary: bool) -> Dictionary:
+	var map := state.map
+	if (cell - map.hero).length_squared() != 2 or map.blind or state.can_struggle or state.status.polymorphed:
+		return {}
+	if not map.is_visible(cell) or map.cell(cell).get("actorId", "") != "":
+		return {}
+	var from_door: bool = Terrain.classify(map.cell(map.hero)).kind == Terrain.Kind.DOOR_OPEN
+	if not from_door and Terrain.classify(map.cell(cell)).kind != Terrain.Kind.DOOR_OPEN:
+		return {}
+	# Wayfinding excludes actors, known traps and boulders.
+	var path := state.wayfinding.path_to(cell)
+	if path.size() != 2 or not map.is_visible(path[0]) or map.cell(path[0]).get("semanticKind") in MapModel.FLOOR_ITEMS:
+		return {}
+	var first := path[0] - map.hero
+	if first.length_squared() != 1 or (cell - path[0]).length_squared() != 1:
+		return {}
+	var text := "Step out of door" if from_door else "Line up with door"
+	var move := _act("step", text + " " + str(ARROWS[first]), state.direction_key(first), primary)
+	move.destination = path[0]
+	return move
 
 
 ## Running can push a boulder, even with g or G, if the hero carries
@@ -413,11 +454,9 @@ static func travel_intent(state: GameState, cell: Vector2i) -> Dictionary:
 				return action
 			if trap or rock:
 				return _act("look", "Look at trap" if trap else "Look at boulder", "", true)
-		if str(data.get("semanticKind", "")) in ["object", "item", "corpse", "statue"]:
-			var is_container: bool = "container" in data.get("actionAffordances", []) or "box" in data.get("actionAffordances", [])
-			var label := "Walk to container" if is_container else "Walk to gold" if data.get("char") == "$" else "Walk to item"
-			var walk := _act("travel", label, "", true)
-			walk["pickup_after"] = not is_container
+		if data.get("semanticKind") in MapModel.FLOOR_ITEMS:
+			var walk := _act("travel", _walk_to_item(data, false), "", true)
+			walk["pickup_after"] = not _is_container(data)
 			return walk
 		if info.cmap in Terrain.STAIRS:
 			return _act("travel", "Walk to stairs", "", true)
@@ -504,7 +543,8 @@ static func for_cell(state: GameState, cell: Vector2i) -> Array[Dictionary]:
 			if pile.size() >= 2 and cell == state.map.hero:
 				actions.append(_act("pickup", "Pick up…  ·  %d stacks" % pile.size(), "", true))
 			else:
-				var name := "Pick up"
+				var box := ItemText.box_name(pile[0])
+				var name := "Pick up" if box.is_empty() else "Pick up " + box
 				if str(pile[0].get("publicClass", "")) == "coin" or str(pile[0].get("objectClass", "")) == "$":
 					name = "Pick up %d gold" % int(pile[0].get("quantity", 1))
 				elif ItemText.price(pile[0]) > 0:
@@ -679,20 +719,23 @@ static func for_cell(state: GameState, cell: Vector2i) -> Array[Dictionary]:
 static func _container_actions(state: GameState, pile: Array, actions: Array[Dictionary]) -> void:
 	var boxes := []
 	var count := 0
+	var box := ""
 	for item in pile:
 		if "container" not in item.get("actionAffordances", []):
 			continue
 		count += 1
+		box = ItemText.box_name(item)
 		if item.get("semanticName", "") in ["large box", "chest"]:
 			boxes.append(item)
 	if count == 0:
 		return
 	var known := ""
 	if boxes.size() == 1 and count == 1:
-		known = str(boxes[0].get("displayName", ""))
+		known = ItemText.box_description(boxes[0])
 	var trapped := " trapped " in known
 	var locked := " locked " in known
-	var loot := _act("loot", "Open trapped box" if trapped else "Open container", "#loot\n", not trapped and not locked)
+	var label := "Open " + box if count == 1 and not box.is_empty() else "Open container"
+	var loot := _act("loot", "Open trapped box" if trapped else label, "#loot\n", not trapped and not locked)
 	if trapped:
 		loot["danger"] = "serious"
 	if locked:

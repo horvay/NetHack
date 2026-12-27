@@ -2,7 +2,7 @@ extends Scenario
 ## The container screen, on a real large box (bridge fixture: an unlocked
 ## box with a food ration, a cursed dagger, an apple and a potion under the
 ## hero; the pack holds a tin opener and a scroll of identify):
-##   1. the action bar offers "Open container"; clicking it opens the
+##   1. the action bar offers "Open box"; clicking it opens the
 ##      two-pane screen through the bridge's direct snapshot, not #loot;
 ##   2. select two rows and Take out: both move to the pack;
 ##   3. double-click the tin opener in the pack: it moves into the box;
@@ -17,8 +17,8 @@ func run() -> void:
 	await start_fixture("Brunhild-Val-Hum-Fem-Law", FIXTURE)
 	await press(KEY_ESCAPE)
 	await settle_camera()
-	var open: Button = await _context_button("Open container")
-	if not expect(open != null, "the action bar offers Open container"):
+	var open: Button = await _context_button("Open box")
+	if not expect(open != null, "the action bar offers Open box"):
 		await screenshot("no-open-button")
 		return
 	await screenshot("box-underfoot")
@@ -144,8 +144,8 @@ func run() -> void:
 		app.get_node("EndScreen").queue_free()
 	await start_fixture("Brunhild-Val-Hum-Fem-Law", "container/single-class-mixed-buc-box-on-hero")
 	await press(KEY_ESCAPE)
-	var open_scrolls: Button = await _context_button("Open container")
-	if expect(open_scrolls != null, "the scroll box offers Open container"):
+	var open_scrolls: Button = await _context_button("Open box")
+	if expect(open_scrolls != null, "the scroll box offers Open box"):
 		await click_control(open_scrolls)
 		var box_view := await _wait_for_screen()
 		if expect(box_view != null and box_view.contents.size() == 2, "the box shows its two scrolls"):
@@ -156,6 +156,38 @@ func run() -> void:
 			expect(not box_view._busy and not box_view._status.text.begins_with("Moving"), "the screen is usable again (not stuck on Moving…)")
 			expect(events_named("shim_container_transfer_confirmed", loots).size() == 1, "in one transfer")
 			await screenshot("single-class-box-emptied")
+
+	await _long_pack()
+
+
+func _long_pack() -> void:
+	session.stop_game()
+	await wait_for_game_end()
+	if app.has_node("EndScreen"):
+		app.get_node("EndScreen").queue_free()
+	get_window().size = Vector2i(1280, 720)
+	app.settings.ui_scale = 1.5
+	app.apply_ui_scale()
+	await start_fixture("Liv-Val-Hum-Fem-Law", "container/full-pack")
+	await press(KEY_ESCAPE)
+	var button := await _context_button("Open chest")
+	if not expect(button != null, "the chest can be opened"):
+		return
+	await click_control(button)
+	var view := await _wait_for_screen()
+	if not expect(view != null and view.contents.size() == 1, "one stack to take"):
+		return
+	await click_control(view._take_all_button)
+	await _until(func() -> bool: return view.contents.is_empty() and _carrying("bolt"), "the bolts transferred")
+	await get_tree().create_timer(0.4).timeout
+	await screenshot("received-bolts")
+	var row := _row(view._right, "bolt")
+	var scroll := view._right.get_parent() as ScrollContainer
+	if not expect(row != null and scroll.get_v_scroll_bar().visible, "the new row extends beyond a page"):
+		return
+	expect(scroll.get_global_rect().grow(1).encloses(row.get_global_rect()), "the entire received row is in view")
+	expect(not row.has_focus() and not row.selected, "showing the stack never chooses to put it back")
+
 
 func _context_button(label: String) -> Button:
 	for i in 60:

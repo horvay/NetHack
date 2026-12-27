@@ -146,6 +146,7 @@ func setup(game_screen: GameScreen) -> void:
 	_texture = ImageTexture.create_from_image(_image)
 	screen.state.map_changed.connect(func() -> void: _dirty = true)
 	screen.state.status_changed.connect(func() -> void: _dirty = true)
+	screen.world.landings_changed.connect(func() -> void: _dirty = true)
 
 
 func _process(delta: float) -> void:
@@ -260,8 +261,11 @@ func _rebuild() -> void:
 					_contacts[pos] = "peaceful"
 				else:
 					_contacts[pos] = "hostile" if CellActions._hostile(state, pos) else "unknown"
-			elif str(cell.get("semanticKind", "")) in ["object", "item"] and not cell.has("cmapIndex"):
-				_contacts[pos] = "item"
+			elif cell.get("semanticKind") in MapModel.FLOOR_ITEMS and not cell.has("cmapIndex"):
+				# Preserve the warning under loot and wait for flying items
+				# to land before marking their final square.
+				if not Terrain.is_hazard(info.cmap) and not screen.world.terrain.held_back.has(pos):
+					_contacts[pos] = "item"
 			_image.set_pixel(x, y, color)
 	_texture.update(_image)
 	_fit()
@@ -456,10 +460,10 @@ func _on_input(event: InputEvent) -> void:
 	var cell := Vector2i(((event.position - _origin) / _scale).floor())
 	if event is InputEventMouseMotion:
 		_canvas.tooltip_text = screen.state.wayfinding.last_seen.get(cell, "")
-		if _contacts.has(cell) and screen.state.map.is_visible(cell):
+		if (_contacts.has(cell) or screen.state.wayfinding.traps.has(cell)) and screen.state.map.is_visible(cell):
 			var detail := CellDescriber.describe(screen.state, cell)
 			_canvas.tooltip_text = str(detail.get("title", ""))
-			if _contacts[cell] not in ["item", "unknown"]:
+			if _contacts.get(cell, "") in ["hostile", "peaceful", "pet"]:
 				_canvas.tooltip_text += "  ·  " + ItemText.sentence(_contacts[cell])
 		var delta := (cell - screen.state.map.hero).abs()
 		if maxi(delta.x, delta.y) > 1 and screen.input_router.can_use_map_actions() and not screen.state.map.blind:

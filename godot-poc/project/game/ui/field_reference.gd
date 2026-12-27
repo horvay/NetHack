@@ -4,7 +4,7 @@ extends VBoxContainer
 ## keycaps and command names as the rest of the interface.
 
 const PACK := [
-	["sack", "Item actions", "Click an item. Double-click to use it.", "X opens the pack. Select an item, then press A for actions."],
+	["inventory-action-icon", "Item actions", "Click an item. Double-click to use it.", "X opens the pack. Select an item, then press A for actions."],
 	["leather-armor", "Equip", "Drag gear to a lit slot. Drag it back to take it off.", "Choose Wear or Wield. B returns to the pack."],
 	["pickup-action-icon", "Pick up and drop", "Drag between floor and pack. Pick up & drop lets you choose amounts.", "Pick up & drop lets you choose items and amounts."],
 	["dagger", "Pin a shortcut", "Drag to a + slot. Click the shortcut to use it.", "Choose Pin shortcut. LT opens your quick items."],

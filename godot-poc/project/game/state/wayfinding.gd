@@ -25,6 +25,7 @@ var passages := {}        # known thresholds and corridor ends -> direction
 var passage_edges := {}   # omit stone trim on both tiles of a wide opening
 var doors: Array[Vector2i] = []
 var pets: Array[Vector2i] = []
+var visible_items: Array[Vector2i] = []
 var last_seen := {}       # cell -> last confirmed pet sighting, for display only
 var _pet_sightings := {}
 var _drawn_actors := {}
@@ -83,6 +84,7 @@ func update(map: MapModel, caught := false) -> void:
 	passage_edges.clear()
 	last_seen.clear()
 	pets.clear()
+	visible_items.clear()
 	threatened = false
 	search_blocked = false
 	_moving_threat = false
@@ -102,6 +104,8 @@ func update(map: MapModel, caught := false) -> void:
 			traps[pos] = info.cmap
 		if info.kind == Terrain.Kind.DOOR_CLOSED:
 			doors.append(pos)
+		if cell.get("semanticKind") in MapModel.FLOOR_ITEMS and map.is_visible(pos) and not map.blind:
+			visible_items.append(pos)
 		if info.kind == Terrain.Kind.WALL:
 			_walls[pos] = true
 		elif info.kind != Terrain.Kind.STONE:

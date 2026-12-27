@@ -244,6 +244,8 @@ func _on_dialog_closed(dialog: Control) -> void:
 
 func _on_request(request: Dictionary) -> void:
 	var kind := str(request.get("kind", ""))
+	if kind == "command":
+		skipped_boxes = 0
 	_hide_banner()
 	# Answered by the game screen itself a moment from now: don't flash it.
 	var answered := screen.input_router.will_answer(request)
@@ -778,9 +780,13 @@ var _loot_prompt := RegEx.create_from_string("(?i)^(?:(?:the |your |\\S+'s )?(.+
 
 ## The pack letter last given at "What do you want to use or apply?".
 var _last_applied := ""
+# Count answers, since two boxes in the same pile can have identical names.
+var skipped_boxes := 0
 
 
 func _note_answer(query: String, key: String) -> void:
+	if key == "n" and QuestionDialog.is_box_lock(query.to_lower()):
+		skipped_boxes += 1
 	if query.to_lower().contains("use or apply"):
 		_last_applied = key
 

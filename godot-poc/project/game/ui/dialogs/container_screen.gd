@@ -43,6 +43,8 @@ var IN := "inventory-to-container"
 var _cell := Vector2i(-1, -1)
 var _current := {}
 var _take_all_button: Button
+var _receiving: VBoxContainer
+var _before_move := {}
 
 
 ## The floor under the hero and the pack (Electron's ground-items panel).
@@ -170,7 +172,7 @@ func _pane(parent: HBoxContainer, title: String, drops: String) -> VBoxContainer
 	if drops == IN and source != "ground":
 		art.texture = ItemText.icon(container, screen.state)
 	else:
-		art.texture = TileResolver.shared().texture("pickup-action-icon" if drops == IN else "sack")
+		art.texture = TileResolver.shared().texture("pickup-action-icon" if drops == IN else "inventory-action-icon")
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -271,6 +273,10 @@ func _render_now() -> void:
 		var carrying := screen.state.inventory.any(func(i: Dictionary) -> bool: return int(i.get("objectId", 0)) != box_id)
 		_empty(_right, "Remove equipped gear to move it." if carrying else GamepadRouter.hint("Drag an item here to take it.", "Empty pack."))
 	_refresh_actions()
+	if _receiving and not _busy and _queue.is_empty() and screen.state.is_waiting_for_command():
+		_reveal_delivery(_receiving, offered if _receiving == _right else contents)
+		_receiving = null
+		_before_move.clear()
 	# The native turn rebuilds all rows. Stay in the same pane so the
 	# next press can never send the item straight back.
 	if _start_in_pack:
@@ -285,6 +291,22 @@ func _render_now() -> void:
 			row.grab_focus()
 		else:
 			get_meta("safe_focus").grab_focus()
+
+
+## Splits and merges can change the object ID. Scroll to an actual
+## increase in the receiving list, without changing focus or selection.
+func _reveal_delivery(list: VBoxContainer, items: Array) -> void:
+	for i in items.size():
+		var item: Dictionary = items[i]
+		var id := int(item.get("objectId", 0))
+		if id <= 0 or int(item.get("quantity", 1)) <= int(_before_move.get(id, 0)):
+			continue
+		# The new rows need a layout pass before their bounds are usable.
+		await get_tree().process_frame
+		if is_inside_tree() and not is_queued_for_deletion() and i < list.get_child_count():
+			var scroll := list.get_parent() as ScrollContainer
+			scroll.ensure_control_visible(list.get_child(i))
+		return
 
 
 func _empty(list: VBoxContainer, hint: String) -> void:
@@ -451,6 +473,10 @@ func _take_all() -> void:
 func _transfer(direction: String, ids: Array, take_all := false) -> void:
 	if _busy or ids.is_empty() or not screen.state.is_waiting_for_command():
 		return
+	_receiving = _right if direction == OUT else _left
+	_before_move.clear()
+	for item in screen.state.inventory if direction == OUT else contents:
+		_before_move[int(item.get("objectId", 0))] = int(item.get("quantity", 1))
 	var selected := _selected_out if direction == OUT else _selected_in
 	var amounts := {}
 	for id in ids:

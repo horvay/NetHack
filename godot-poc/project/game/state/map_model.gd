@@ -10,6 +10,8 @@ const WIDTH := 80
 const HEIGHT := 21
 const VISION_SEEN := 1
 const VISION_LIT := 2
+## Public glyphs for items that can lie on stairs or a revealed trap.
+const FLOOR_ITEMS := ["object", "item", "corpse", "statue"]
 
 ## Set of dirty cell indices since the view last consumed them.
 var dirty: Dictionary = {}

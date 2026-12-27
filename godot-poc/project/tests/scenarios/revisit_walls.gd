@@ -41,12 +41,22 @@ func run() -> void:
 		if revisited:
 			expect(search.text == "Search again · 10 turns", "the button invites another attempt")
 			await screenshot("second-pass")
+		if i == 0:
+			await screenshot("fresh-wall")
+		var search_rect := search.get_global_rect()
+		var walk_rect := _button("next-wall").get_global_rect()
 		var turn := game.state.status.turn()
 		mark()
 		await click_control(search)
 		for j in 4:
 			await wait_for_command_prompt()
 		await get_tree().create_timer(0.25).timeout
+		if i == 0 or revisited:
+			note("Search %s to %s, walk %s to %s" % [search_rect, _button("search-many").get_global_rect(), walk_rect, _button("next-wall").get_global_rect()])
+		expect(_button("search-many").get_global_rect().is_equal_approx(search_rect), "the search target stays put on repeat")
+		expect(_button("next-wall").get_global_rect().is_equal_approx(walk_rect), "the next wall is still in the same place")
+		if i == 0:
+			await screenshot("search-again")
 		expect(map.hero == dest and game.state.status.turn() - turn == 10, "number-pad search commits ten turns without stepping")
 		expect(ways.revisiting(dest) and not game.hud.exploration_tip.visible, "gold marks stay available without a popup")
 		if revisited:

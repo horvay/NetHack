@@ -118,6 +118,15 @@ func _pick_up_at_hero() -> void:
 	await hover_cell(goal + Vector2i.DOWN)
 	expect(game.hud.inspector.visible and game.hud.inspector._cell == goal + Vector2i.DOWN, "pointing elsewhere immediately restores the preview")
 	await screenshot("next-step")
+	var height := game.hud.hero_card.size.y
+	for i in 5:
+		mark()
+		await click_control(game.hud.action_bar._buttons.wait)
+		await wait_for_command_prompt()
+	await get_tree().create_timer(0.3).timeout
+	expect(state.status.turn() >= 10 and game.hud.hero_card.size.y == height, "the second turn digit does not resize the hero card")
+	expect(game.hud.stats_row.get_line_count() == 1, "gold and turns fit in one row at the largest scale")
+	await screenshot("two-digits")
 
 
 func _coins_at(cell: Vector2i) -> String:

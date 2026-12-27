@@ -181,6 +181,7 @@ func _build() -> void:
 			var slot := InventorySlot.new()
 			slot.name = "Pick_%s" % char(int(item.selector))
 			slot.setup(item, screen.state)
+			slot.checkable = how == PICK_ANY
 			slot.pressed.connect(_on_slot.bind(slot))
 			slot.mouse_entered.connect(_describe.bind(item))
 			slot.focus_entered.connect(_describe.bind(item))

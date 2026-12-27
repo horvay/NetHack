@@ -103,6 +103,15 @@ func _box_and_chest() -> void:
 		await press(KEY_ESCAPE)
 		await wait_for_command_prompt()
 	expect(not asked.is_empty(), "NetHack's menu came")
+	# One empty box does not make this pile empty. The stack badge and
+	# stairs should remain readable when the hero steps away.
+	var origin := game.state.map.hero
+	mark()
+	await click_cell(origin + Vector2i.RIGHT)
+	await wait_for_command_prompt()
+	await hover_cell(origin)
+	expect(game.state.map.hero != origin and game.state.map.pile(origin).size() == 2, "both boxes remain at the stairs")
+	await screenshot("both-boxes")
 
 
 func _confused() -> void:

@@ -105,6 +105,7 @@ func run() -> void:
 	expect(resolver.asset_for_cell(under) == resolver.asset_for_cell(beside), "with the same art (%s / %s)" % [resolver.asset_for_cell(under), resolver.asset_for_cell(beside)])
 	game.world.set_zoom_index(WorldView.ZOOMS.size() - 1)
 	await screenshot("corpses", 0.6)
+	expect(game.hud.minimap._contacts.get(game.state.map.hero + Vector2i.RIGHT) == "item", "the corpse beside the hero is on the minimap")
 
 	# A pile shows as a pile: the things under the top item peek out behind
 	# it, with a count; an unidentified bag of holding is only "a bag"

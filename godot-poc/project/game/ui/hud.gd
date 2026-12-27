@@ -253,7 +253,8 @@ func _fit_card() -> void:
 	stats_row.add_theme_constant_override("h_separation", 7 if _compact else 12)
 	for chip: Label in _stat_labels.values():
 		chip.add_theme_font_size_override("font_size", 15 if _compact else 16)
-	hp_bar.custom_minimum_size = Vector2(202, 22) if _compact else Vector2(242, 24)
+	# Space for gold and a three-digit turn without shifting the map edge.
+	hp_bar.custom_minimum_size = Vector2(225, 22) if _compact else Vector2(242, 24)
 	pw_bar.custom_minimum_size = hp_bar.custom_minimum_size
 	conditions_row.custom_minimum_size.x = 280 if _compact else 320
 	_refresh_hand()

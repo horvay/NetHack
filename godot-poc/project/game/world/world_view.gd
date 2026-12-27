@@ -7,6 +7,8 @@ extends Node2D
 signal cell_clicked(cell: Vector2i, button: int)
 signal cell_hovered(cell: Vector2i)
 signal view_changed
+## The terrain and minimap release a missile on the same beat.
+signal landings_changed
 
 const TILE := 32
 const ZOOMS := [0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0]
@@ -750,7 +752,7 @@ func _draw_hover() -> void:
 	var intent := {}
 	if can_walk and _walk_preview and state.map.can_point_at(_hovered):
 		intent = CellActions.click_intent(state, _hovered)
-		if intent.id in ["travel", "approach"]:
+		if intent.id in ["travel", "approach"] or (intent.id == "step" and intent.has("destination")):
 			_draw_walk(intent)
 	var searching: bool = _search_hover or _search_pulse > 0 or intent.get("id") == "search"
 	if can_walk and (state.wayfinding.can_suggest_search() or searching):
@@ -954,6 +956,7 @@ func _prepare_flight(frames: Array) -> Dictionary:
 					terrain.held_back[cell] = true
 	if not terrain.held_back.is_empty():
 		terrain.refresh()
+		landings_changed.emit()
 	return headings
 
 
@@ -975,6 +978,7 @@ func _release_landings() -> void:
 	if not terrain.held_back.is_empty():
 		terrain.held_back.clear()
 		terrain.refresh()
+		landings_changed.emit()
 
 
 func _is_explosion(shown: Dictionary) -> bool:
