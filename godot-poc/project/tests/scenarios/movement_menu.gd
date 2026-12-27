@@ -45,12 +45,18 @@ func run() -> void:
 		expect(game.input_router.move_mode == "fight", "an invalid square does not consume Fight")
 		await screenshot("too-far")
 	for dir in [Vector2i.LEFT, Vector2i.UP]:
+		if dir == Vector2i.UP:
+			app.settings.minimap_size = "large"
+			game.hud.minimap.apply_size()
+			await settle_camera()
 		await click_cell(start + dir)
 		await _settle()
 		var confirm := game.dialogs.blocking_modal() as ConfirmDialog
 		if not expect(confirm != null and confirm.get_meta("safe_focus").has_focus(), "attacking a friendly asks first"):
 			return
 		expect(not confirm.card.get_global_rect().intersects(game.hud.hero_card.get_global_rect()), "the guard leaves the hero's health visible")
+		expect(not confirm.card.get_global_rect().intersects(game.hud.minimap.get_global_rect()), "the guard clears the minimap")
+		expect(get_viewport().get_visible_rect().encloses(confirm.card.get_global_rect()), "both answers stay on screen")
 		var name := "kitten" if dir == Vector2i.LEFT else "lichen"
 		expect(name in confirm.title_label.text.to_lower(), "the question names the " + name)
 		for who in [start, start + dir]:

@@ -129,10 +129,19 @@ func _place_by_target(screen: GameScreen, target: Vector2i) -> void:
 	var gap := 16.0 * screen.world.camera.zoom.y + 12
 	var above := minf(hero.y, other.y) - gap
 	var below := maxf(hero.y, other.y) + gap
-	var height := get_viewport_rect().size.y
-	var fits := card.size.y + 12 <= maxf(above, height - below)
-	center.offset_bottom = above - height if fits and above > height - below else 0.0
-	center.offset_top = below if fits and above <= height - below else 0.0
+	var view := get_viewport_rect().size
+	var fits_above := card.size.y + 12 <= above
+	var fits_below := card.size.y + 12 <= view.y - below
+	# On a compact screen the gap between the HUD panels is off-center.
+	# If a wide minimap closes it, prefer the free space below the pair.
+	var left := screen.hud.hero_card.get_global_rect().end.x + 10.0
+	var right := screen.hud.minimap.get_global_rect().position.x - 10.0
+	var fits_gap := card.size.x <= right - left
+	var use_top := fits_above and (not fits_below or (fits_gap and above > view.y - below))
+	center.offset_bottom = above - view.y if use_top else 0.0
+	center.offset_top = below if fits_below and not use_top else 0.0
+	center.offset_left = left if use_top and fits_gap else 0.0
+	center.offset_right = right - view.x if use_top and fits_gap else 0.0
 
 
 func set_title(text: String, subtitle := "") -> void:

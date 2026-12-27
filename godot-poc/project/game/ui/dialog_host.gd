@@ -566,10 +566,21 @@ func _fit_banner() -> void:
 			banner.set_meta("compact", compact)
 			UiTheme.frame(banner, 8 if compact else 12, 16)
 			banner_chips.add_theme_constant_override("h_separation", 4 if compact else 6)
+		var tight := compact and banner_chips.get_child_count() == 4
+		banner_label.add_theme_font_size_override("font_size", 17 if tight else 19)
 		for button: Button in banner_chips.get_children():
 			var size := 15 if compact and banner_chips.get_child_count() >= 4 else 17
 			if button.get_theme_font_size("font_size") != size:
 				button.add_theme_font_size_override("font_size", size)
+			# Keep all four aim controls on one line when switching
+			# between volley and single shot, including after resize.
+			if banner_chips.get_child_count() == 4:
+				var padding := 4.0 if tight else 8.0
+				for mode in ["normal", "hover", "pressed", "disabled", "focus"]:
+					var style := button.get_theme_stylebox(mode)
+					if style.content_margin_left != padding:
+						style.content_margin_left = padding
+						style.content_margin_right = padding
 		screen.hud.place_banner(banner, 724.0)
 
 
@@ -618,10 +629,7 @@ func _show_banner(text: String, chips: Array = [], pad_text := "") -> void:
 		if chips.size() == 4:
 			# Room for controller hints beside all four actions at large scale.
 			for state in ["normal", "hover", "pressed", "disabled", "focus"]:
-				var style := button.get_theme_stylebox(state).duplicate() as StyleBox
-				style.content_margin_left = 8
-				style.content_margin_right = 8
-				button.add_theme_stylebox_override(state, style)
+				button.add_theme_stylebox_override(state, button.get_theme_stylebox(state).duplicate())
 	banner.visible = true
 	relabel_banner()
 	banner.modulate.a = 0.0
