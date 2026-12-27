@@ -472,6 +472,7 @@ func _rebuild() -> void:
 		var slot := InventorySlot.new()
 		slot.setup(item, screen.state)
 		slot.show_name()
+		slot.pinned = screen.quick_items.ids.has(int(item.get("objectId", -1)))
 		slot.set_meta("item_id", int(item.get("objectId", 0)))
 		slot.set_drag_forwarding(_drag_pack.bind(slot, item), _can_drop_in_pack, _drop_in_pack)
 		slot.pressed.connect(_pick_item.bind(item))
@@ -670,6 +671,8 @@ func _reveal(item: Dictionary) -> void:
 
 
 func _quick_changed() -> void:
+	for slot in _slots:
+		slot.pinned = screen.quick_items.ids.has(int(slot.item.get("objectId", -1)))
 	if _pick_quick >= 0 and not is_same(screen.quick_items.ids[_pick_quick], 0):
 		_cancel_pin()
 	if not _closing and not selected.is_empty() and not _queued:
@@ -698,6 +701,7 @@ func _pin() -> void:
 
 
 func _show_detail(item: Dictionary) -> void:
+	quick_bar.inspected_id = int(item.get("objectId", 0))
 	_clear(_item_header)
 	_item_header.visible = not item.is_empty()
 	_clear(_detail)
@@ -1062,6 +1066,7 @@ func _show_slot(slot: String) -> void:
 	_clear(_detail)
 	_detail_scroll.scroll_vertical = 0
 	var current := gear.item_in(slot)
+	quick_bar.inspected_id = int(current.get("objectId", 0))
 	var title := "Off hand" if ItemText.in_off_hand(current) else str(GearBoard.SLOTS[slot][0])
 	_detail.add_child(UiTheme.section(title))
 	if current.is_empty():
@@ -1117,6 +1122,7 @@ func _show_slot(slot: String) -> void:
 
 
 func _show_stats() -> void:
+	quick_bar.inspected_id = 0
 	_item_header.hide()
 	selected = {}
 	selected_slot = ""

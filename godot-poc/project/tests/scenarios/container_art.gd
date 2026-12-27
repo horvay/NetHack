@@ -100,10 +100,14 @@ func run() -> void:
 	var take := _action("pickup")
 	if not expect(take != null, "the key can be picked up"):
 		return
+	var pickup_point := take.get_global_rect().get_center()
 	mark()
 	await click_control(take)
 	await wait_for_command_prompt()
+	var pickup_turn := state.status.turn()
+	await click_at(pickup_point)
 	await get_tree().create_timer(0.32).timeout
+	expect(state.status.turn() == pickup_turn and state.map.hero == start + Vector2i(3, 1), "a second pickup click cannot start a walk")
 	_expect_receipt("a key")
 	await hover_cell(positions["ice-box"])
 	var checked := state.map.cell(positions["ice-box"])
@@ -111,6 +115,17 @@ func run() -> void:
 	expect(TerrainLayer.box_mark(checked) == "empty", "an inspected empty ice box shows a check too")
 	await screenshot("key")
 	await _identify_bag()
+	await press(KEY_ESCAPE)
+	await get_tree().create_timer(0.35).timeout
+	if not await _walk_to(start + Vector2i(-3, 1)):
+		return
+	var offer := game.feedback._callout
+	if not expect(is_instance_valid(offer) and offer.is_visible_in_tree(), "travel offers the coins"):
+		return
+	for pos: Vector2i in positions.values():
+		var tile := Rect2(game.world.screen_of_cell(pos), Vector2.ZERO).grow(WorldView.TILE * game.world.camera.zoom.x / 2.0)
+		expect(not offer.get_global_rect().intersects(tile), "the gold button leaves the container visible")
+	await screenshot("gold-beside-chest")
 
 
 func _walk_to(at: Vector2i) -> bool:
@@ -190,6 +205,8 @@ func _identify_bag() -> void:
 	var pack := game.dialogs.active as InventoryScreen
 	if not expect(pack != null, "the inventory is open"):
 		return
+	var marked := pack._slots.filter(func(slot: InventorySlot) -> bool: return slot.pinned and slot.item.get("semanticAppearance") == "bag")
+	expect(marked.size() == 1 and marked[0].item.objectId == bags[0].objectId, "the pin distinguishes the first bag without identifying either one")
 	var target := int(bags[1].objectId)
 	for slot in pack._slots:
 		if slot.item.get("publicClass") == "scroll":

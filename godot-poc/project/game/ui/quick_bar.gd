@@ -8,6 +8,11 @@ signal pin_from_floor(id: int, index: int)
 
 var screen: GameScreen
 var editing := false
+var inspected_id := 0:
+	set(id):
+		if inspected_id != id:
+			inspected_id = id
+			_queue_refresh()
 var buttons: Array[Button] = []
 var _refresh_queued := false
 var preview_item := {}:
@@ -119,6 +124,9 @@ func _refresh() -> void:
 		if target == i:
 			style.border_color = UiTheme.TEAL
 			style.bg_color = Color("1c3c3d")
+		elif editing and target < 0 and inspected_id > 0 and int(item.get("objectId", 0)) == inspected_id:
+			style.border_color = UiTheme.GOLD
+			style.set_border_width_all(2)
 		button.add_theme_stylebox_override("normal", style)
 		if icon:
 			var art := TextureRect.new()

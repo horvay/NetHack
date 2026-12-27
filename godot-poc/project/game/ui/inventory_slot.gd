@@ -6,6 +6,11 @@ extends Button
 
 signal activated(slot: InventorySlot)
 var named_card := false
+var pinned := false:
+	set(value):
+		if pinned != value:
+			pinned = value
+			queue_redraw()
 var checkable := false
 var selector_available := true:
 	set(value):
@@ -80,6 +85,22 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 
 
+## Put the brass pin beside the picture so it never covers the letter,
+## beatitude, charges or stack count on a named inventory card.
+func _draw_pin(at: Vector2) -> void:
+	var edge := Color("241808")
+	draw_set_transform(at, PI / 4.0)
+	draw_line(Vector2(0, 2), Vector2(0, 10), edge, 4, true)
+	draw_line(Vector2(0, 2), Vector2(0, 9), Color("ffeed2"), 1.6, true)
+	var head := PackedVector2Array([Vector2(-4, -8), Vector2(4, -8), Vector2(4, -5),
+		Vector2(3, -5), Vector2(3, -1), Vector2(6, 2), Vector2(6, 3), Vector2(-6, 3),
+		Vector2(-6, 2), Vector2(-3, -1), Vector2(-3, -5), Vector2(-4, -5)])
+	draw_colored_polygon(head, UiTheme.GOLD)
+	draw_polyline(head + PackedVector2Array([head[0]]), edge, 1.4, true)
+	draw_line(Vector2(-2, -6), Vector2(2, -6), Color("fff0ba"), 1.4, true)
+	draw_set_transform(Vector2.ZERO)
+
+
 func _draw() -> void:
 	var rect := Rect2(Vector2.ZERO, size)
 	var frame := Color("374955")
@@ -145,6 +166,8 @@ func _draw() -> void:
 		var bw := font.get_string_size(btext, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 		draw_string_outline(font, Vector2(size.x - bw - 7, 19), btext, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.9))
 		draw_string(font, Vector2(size.x - bw - 7, 19), btext, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, bonus_color)
+	if pinned:
+		_draw_pin(Vector2(15, size.y - 68))
 	var place := ItemText.equip_place(item)
 	var quantity := int(item.get("quantity", 1))
 	if quantity > 1:
