@@ -53,6 +53,18 @@ func run() -> void:
 	await _close_settings()
 	expect(tip.visible and Settings.load_or_default().seen_tips.size() == 1, "one new display after reset")
 	expect(game.state.status.turn() == turn and game.state.is_waiting_for_command(), "all hint controls are free")
+	# A player can spend the first few trips on loot before trying a wall.
+	for i in 10:
+		mark()
+		await press(KEY_UP if i % 2 == 0 else KEY_DOWN)
+		await wait_for_command_prompt()
+	await click_control(game.hud.action_bar._buttons.inventory)
+	await _settle()
+	expect(not tip.visible and game.dialogs.active is InventoryScreen, "the hint stays out of the pack")
+	await press(KEY_ESCAPE)
+	await _settle()
+	expect(tip.visible and tip._active == "secrets" and game.state.wayfinding.searched.is_empty(), "the picture lasts until the first real attempt")
+	await screenshot("after-pack")
 
 
 func _settings_row() -> HBoxContainer:

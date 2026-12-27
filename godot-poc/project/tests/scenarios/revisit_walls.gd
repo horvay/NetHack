@@ -30,6 +30,12 @@ func run() -> void:
 		if revisited:
 			expect(game.hud.feed._lines.filter(func(line: Label) -> bool: return line.get_meta("search", false)).size() <= 1, "one result while searching across successive positions")
 			expect(ways.searched.size() >= 20, "the first circuit covered the wall faces")
+			var hover := InputEventMouseMotion.new()
+			hover.position = _window_point(walk.get_global_rect().get_center())
+			hover.global_position = hover.position
+			Input.parse_input_event(hover)
+			await get_tree().create_timer(0.22).timeout
+			expect(game.world._preview_walls and game.world._route_target == dest, "the number preview belongs to the next search location")
 			await screenshot("marked-walls")
 		mark()
 		await click_control(walk)

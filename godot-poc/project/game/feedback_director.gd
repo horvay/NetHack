@@ -190,6 +190,10 @@ func _on_message(entry: Dictionary) -> void:
 	var hero := screen.state.map.hero
 	if hero.x < 0 or entry.get("history", false):
 		return
+	# The lock prompt closes before the player can inspect the result.
+	# Wait for NetHack's success message, including a resumed attempt.
+	if text in ["you succeed in unlocking the chest.", "you succeed in unlocking the box."]:
+		screen.world.floaters.float_text(hero, "Unlocked", UiTheme.GOLD, 13, TileResolver.shared().texture("skeleton-key"))
 	# The weight limit depends on the hero and level. Only show a
 	# reason the engine actually gave for this attempted step.
 	if text in ["you are carrying too much to get through.", "your body is too large to fit through.", "you cannot pass that way."]:
@@ -379,6 +383,11 @@ func _place_action(at: Vector2, view: Vector2) -> void:
 	for panel: Control in [hud.minimap, hud.hero_card, hud.exploration_tip, hud.level_banner, hud.action_bar._rail, screen.danger.panel]:
 		if panel.is_visible_in_tree():
 			avoid.append(panel.get_global_rect().grow(8))
+	# A pickup offer above a pile can otherwise cover the chest behind
+	# it. Use only the items the player can see right now.
+	for tile in screen.state.wayfinding.visible_items:
+		var half := WorldView.TILE * screen.world.camera.zoom.x * 0.5
+		avoid.append(Rect2(screen.world.screen_of_cell(tile), Vector2.ZERO).grow(half))
 	var bounds := Rect2(10, 10, view.x - 20, view.y - 134)
 	var left := hud.hero_card.get_global_rect().end.x + 9
 	var right := hud.minimap.get_global_rect().position.x - size.x - 9

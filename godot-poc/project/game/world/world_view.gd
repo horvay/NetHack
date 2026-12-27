@@ -743,8 +743,11 @@ func _draw_search_marks() -> void:
 			continue
 		# An amber chalk mark means "tried here", never "nothing here".
 		var delta := (pos - state.map.hero).abs()
-		var nearby := maxi(delta.x, delta.y) == 1 and not _overview
-		StairsBadges.draw_search_marks(hover_marker, ActorLayer.cell_center(pos), int(state.wayfinding.searched[pos]), nearby)
+		var nearby := maxi(delta.x, delta.y) == 1
+		if _preview_walls and _route_target != Wayfinding.NONE:
+			var there := (pos - _route_target).abs()
+			nearby = nearby or maxi(there.x, there.y) == 1
+		StairsBadges.draw_search_marks(hover_marker, ActorLayer.cell_center(pos), int(state.wayfinding.searched[pos]), nearby and not _overview)
 
 
 func _draw_hover() -> void:

@@ -76,6 +76,10 @@ func _place() -> void:
 func _on_move(_from: Vector2i, _to: Vector2i) -> void:
 	_pause = 0.0
 	_blocked_at = Wayfinding.NONE
+	if _active == "secrets" and screen.state.wayfinding.searched.is_empty():
+		# Trips to pick up or inspect loot can come before the first
+		# attempt. The close button and an actual way out still retire it.
+		return
 	if _active != "":
 		_remaining -= 1
 		if _remaining <= 0:
@@ -162,7 +166,7 @@ func _process(delta: float) -> void:
 			if state.wayfinding.at_passage_end() and attempts >= 10:
 				_hint.text = "Try a room wall next. You can always come back."
 			elif attempts >= Wayfinding.SUGGEST_ALTERNATIVE_AFTER and not state.wayfinding.at_passage_end():
-				_hint.text = "Marks count tries. A door can still be hidden."
+				_hint.text = "Marks count tries. Revisit after a full pass."
 		visible = true
 		return
 	if doorway:

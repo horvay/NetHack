@@ -21,6 +21,7 @@ var _trigger_actions := {}
 var _route_preview_held := false
 var _guarded_press := Vector2.INF
 var _guarded_until := 0
+var _repeat_action := ""
 var here: Button
 var guide: Button
 var mode_button: Button
@@ -540,17 +541,21 @@ var _route_press := Vector2.INF
 func _remember_press(event: InputEvent, button: Button) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var point: Vector2 = button.get_global_transform() * event.position
-		if button == landmarks.walk or button == landmarks.back or button.get_meta("action_id", "") == "stairs" \
-				or (landmarks.visible and button.get_meta("action_id", "") == "pickup"):
+		var id := str(button.get_meta("action_id", ""))
+		if button == landmarks.walk or button == landmarks.back or id == "stairs" or (landmarks.visible and id == "pickup"):
 			guard_repeat(point)
-		elif button.get_meta("action_id") == "struggle":
+		elif id in ["pickup", "search-many"]:
+			guard_repeat(point, id)
+		elif id == "struggle":
 			_guarded_press = point
 			_guarded_until = 0
-		elif button.get_meta("action_id", "") != "pickup":
+			_repeat_action = ""
+		else:
 			_route_press = point
 
 
-func guard_repeat(point: Vector2) -> void:
+func guard_repeat(point: Vector2, same_action := "") -> void:
+	_repeat_action = same_action
 	_guarded_press = point
 	_guarded_until = Time.get_ticks_msec() + 800
 
@@ -568,6 +573,12 @@ func _input(event: InputEvent) -> void:
 			# preview a walk to the tile behind the vanished button.
 			get_viewport().set_input_as_handled()
 		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and (_guarded_until > 0 or not screen.state.can_struggle) and event.pressed:
+			# Repeating Search is valid until it becomes Open door. Likewise
+			# a second pickup must not start a walk after the item is gone.
+			if _repeat_action != "":
+				for button in _context_box.get_children():
+					if button.get_meta("action_id", "") == _repeat_action and button.is_visible_in_tree() and button.get_global_rect().has_point(event.position):
+						return
 			get_viewport().set_input_as_handled()
 	if _route_press == Vector2.INF:
 		return
@@ -939,6 +950,7 @@ func _refresh_context() -> void:
 			button.mouse_exited.connect(mini.clear_action_preview.bind(action.id))
 			button.tree_exiting.connect(mini.clear_action_preview.bind(action.id))
 		if action.id == "search-many":
+			button.gui_input.connect(_remember_press.bind(button))
 			button.tooltip_text = "Try again. A marked wall can still hide a door." if state.wayfinding.revisiting(state.map.hero) else "Search all 8 neighbors for up to 10 turns."
 			button.mouse_entered.connect(screen.world.show_search_area.bind(true))
 			button.mouse_exited.connect(screen.world.show_search_area.bind(false))

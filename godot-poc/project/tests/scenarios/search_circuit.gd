@@ -60,6 +60,7 @@ func run() -> void:
 		var turn := game.state.status.turn()
 		since = events.size()
 		mark()
+		var search_point := repeat.get_global_rect().get_center()
 		await click_control(repeat)
 		for j in 3:
 			await wait_for_command_prompt()
@@ -68,7 +69,13 @@ func run() -> void:
 		note("stop %d at %s, %d turns, %d wall tiles marked" % [i + 1, target, elapsed, ways.searched.size()])
 		if not ways.doors.is_empty():
 			expect(_button("next-wall") == null and _button("search-many") == null, "the search controls retire immediately on discovery")
+			var found := game.state.status.turn()
+			await click_at(search_point)
+			await _settle()
+			expect(game.state.status.turn() == found and map.hero == target, "a quick repeat cannot use a different action after discovery")
 			break
+		if i == 10:
+			await screenshot("more-than-once")
 		for step: Vector2i in Wayfinding.STEPS:
 			var pos := target + step
 			if map.is_visible(pos) and Terrain.classify(map.cell(pos)).kind == Terrain.Kind.WALL:

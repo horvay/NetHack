@@ -226,8 +226,8 @@ static func draw_shot(canvas: CanvasItem, hero: Vector2, target: Vector2, mark: 
 
 
 static func draw_search_marks(canvas: CanvasItem, center: Vector2, turns: int, nearby := false) -> void:
-	# A single chalk stroke marks covered ground. Only number repeated
-	# attempts within reach, so the room doesn't fill with counters.
+	# Reserve exact counts for nearby walls and previews. At a distance
+	# distinguish repeated ten-turn searches with up to three strokes.
 	var ink := Color("160f0b")
 	var gold := UiTheme.GOLD.lightened(0.15)
 	if nearby and turns > 1:
@@ -240,5 +240,8 @@ static func draw_search_marks(canvas: CanvasItem, center: Vector2, turns: int, n
 		canvas.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, gold)
 		return
 	var axis := Vector2(3.5, -6)
-	canvas.draw_line(center - axis * 0.62, center + axis * 0.62, ink, 3.4, true)
-	canvas.draw_line(center - axis * 0.5, center + axis * 0.5, gold, 1.5, true)
+	var strokes := clampi(floori(turns / 10.0), 1, 3)
+	for i in strokes:
+		var mark := center + Vector2((i - (strokes - 1) * 0.5) * 4.8, 0)
+		canvas.draw_line(mark - axis * 0.66, mark + axis * 0.66, ink, 3.9, true)
+		canvas.draw_line(mark - axis * 0.5, mark + axis * 0.5, gold, 1.8, true)

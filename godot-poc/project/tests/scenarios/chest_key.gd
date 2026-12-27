@@ -42,6 +42,9 @@ func run() -> void:
 	await click_control(_choice(again, "Unlock"))
 	await wait_for_command_prompt()
 	await get_tree().create_timer(0.38).timeout
+	var success := game.world.floaters.get_children().any(func(node: Node) -> bool:
+		return node.get_meta("number_at", Wayfinding.NONE) == game.state.map.hero and node.get_child(0).text == "Unlocked")
+	expect(success, "the confirmed unlock is visible above the chest")
 	await screenshot("unlocked")
 	var open := _button("loot")
 	note("box after key %s" % str(game.state.map.pile(game.state.map.hero)).left(122))
