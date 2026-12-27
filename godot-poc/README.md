@@ -9,7 +9,7 @@ On a fresh installation, **Quick start** puts you in the dungeon as a human Valk
 ## Your first room
 
 - Point to preview a move. Click to step, walk or attack. Right-click for choices. Click your hero for **My tile**. When a pet stops your walk, **Swap** asks to trade places for one step.
-- Follow blue footprints into unexplored passages. Choose **Run**, then point and click or press a direction. Run stops at forks. **Walk → Long run** can follow bends and pass side paths.
+- Follow blue footprints into unexplored passages. Choose **Run** and point to preview the mapped stretch in gold. Click or press a direction to run. Run stops at forks. **Walk → Long run** can follow bends and pass side paths.
 - Walk onto the down arrow and choose **Go down**. **Go down alone** means a pet may stay behind. Going up from the first floor ends your run.
 - Click a nearby wall to **Search** for one turn. Gold marks count attempts. A marked wall can still hide a door. **Next wall** and **Revisit wall** move you without searching.
 - Open **Map** to find known stairs, doors and passages. Select a symbol again to cycle through matches. **Travel** walks to the mark. Opening a door or using stairs takes a separate action.
@@ -32,6 +32,7 @@ Open **Inventory** to see the floor, pack, equipment and quick slots together. *
 | To do this | Try this |
 | --- | --- |
 | See what an item does | Select it for a list of actions. Double-click to use the first action. |
+| Check ammunition | Select a bow, crossbow or sling to see what’s ready and what’s in reserve. When choosing a projectile, **Shoot** uses the weapon and **Throw** uses your hand. |
 | Compare gear | Select a known weapon to see its base damage against small and large targets. Armor shows protection, including known wear and enchantment. |
 | Change gear | Drag to a lit slot or the portrait. Select a slot to see what fits. The slot stays selected after a change. Drag gear back to the pack to remove and inspect it. |
 | Use a second weapon | Select the main or alternate weapon in Gear. Choose **Use both weapons** when offered. The alternate slot changes to **Off hand** while you’re using it. |
