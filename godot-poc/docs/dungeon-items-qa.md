@@ -18,6 +18,7 @@ The [art record](../tools/art/dungeon-items.md) lists the selected sprites, thei
 | Searching several wall sections | Search and Next wall keep their positions when the suggested action changes. Repeated clicks on Search still work until the door appears. |
 | Reading the first hint | Walking to loot and opening Inventory leave the hidden-door pictures available. Attempt counts at the next wall appear on hover. At a distance, a second chalk stroke appears after 20 turns of searching and a third after 30. Dismissal and the setting to hide pictures still work. |
 | Aiming and confirming an attack | The volley controls stay on one row. At 1280 × 720 the confirmation keeps both creatures, the hero’s health and the minimap visible. |
+| Viewing a wizard’s portrait | Small rectangular cards and circular equipment portraits keep the face in view and leave stray slivers of spell effects outside the frame. The full paintings are unchanged. |
 | Entering the Mines | If the engine describes a gem on both sides of the greeting, the live feed shows it once. History keeps both descriptions. |
 | Changing floors | A quick second click on the stairs leaves the player on the new floor. Repeating a click after a pickup or a successful search also leaves the new action alone. Moving the pointer or changing input method ends the brief guard. |
 | Changing rest duration | Minus and plus adjust by one. The wheel adjusts by five. The count opens presets from 1 to 999. Choosing a duration costs no turn. |
@@ -37,9 +38,11 @@ Fresh AI players used the running game without a walkthrough. The storeroom tria
 
 Across the full run and focused reruns, all **182 scenarios** passed. Reviewers opened all **995 screenshots** from the 180 scenarios that produced images. The remaining 2 scenarios produced logs only. SHA-256 checks verified that the 2,134 tracked test inputs, scripts, assets, tools and binaries stayed unchanged within each pass.
 
-The first full pass caught an aiming control that wrapped when switching between a volley and a single shot. A confirmation also clipped the edge of the health panel. The narrow layout now fits all four aiming controls and uses the space between the corner panels for a confirmation when possible. Both scenarios passed on the next full run. In a separate control run with the previous button behavior, a second click after picking up the key started to walk and a second click after finding a door operated it. The corrected build leaves both decisions to the player.
+The first full pass caught an aiming control that wrapped when switching between a volley and a single shot. A confirmation also clipped the edge of the health panel. The narrow layout now fits all four aiming controls and uses the space between the corner panels for a confirmation when possible. Both scenarios passed on the next full run. In a separate control run with the previous button behavior, a second click after picking up the key moved the hero east and a second click after a successful search opened the newly discovered door. The corrected build leaves both decisions to the player.
 
 The next pass caught a one-frame delay between a bolt landing and its minimap dot. The test now checks the first frame after the flight ends. The minimap updates on the same signal as the floor, even when the animation ends after the regular map update.
+
+The portrait gallery showed disconnected purple slivers beside several wizards. Seven rectangular crops were adjusted. The eight circular wizard portraits have their own framing. Flames attached to books and equipment remain visible at the edge of a few portraits. The gallery covers all 54 character combinations. The interface and spell checks exercise the new crops during play.
 
 The fixture core accepts longer checkout paths after checking the runtime gate and the resolved path. The tests also cover known arrow, dart, rock and board traps. Release games keep the ordinary NetHack core. Visual tests ran on isolated X11 displays with the NVIDIA OpenGL renderer and dummy audio. Sound quality was outside this check.
 
@@ -53,6 +56,7 @@ godot-poc/tests/run.sh container_art hazard_art scout_kit chest_key pad_actions 
 godot-poc/tests/run.sh quick_items identify_pick rest_feedback pack_scrolling route_hints trap_redraw
 godot-poc/tests/run.sh movement_menu aimed_volley hint_preferences revisit_walls dungeon_art
 godot-poc/tests/run.sh scout_kit animation_beats spell_bar single_shot ranged_preview look_and_minimap trap_redraw
+godot-poc/tests/run.sh portrait_gallery hud_sizes large_interface spells_and_skills hero_gear
 ```
 
 Run `godot-poc/tests/run.sh` without names for the full suite. Open each image under `godot-poc/test-output` and compare it with the corresponding note.
@@ -525,9 +529,9 @@ Run `godot-poc/tests/run.sh` without names for the full suite. Open each image u
 
 ### `hero_gear`
 
-- `hero_gear/01-barbarian-weapons.png` shows Astrid as a chaotic orc barbarian, with both possible starting weapons labeled beneath the portrait.
-- `hero_gear/02-wizard.png` shows a human wizard preview with a force bolt description, quarterstaff and magic marker labels fully visible.
-- `hero_gear/03-gnome-crossbow.png` shows the neutral gnome ranger with a crossbow and dagger beneath the portrait and clear race guidance.
+- `hero_gear/01-barbarian-weapons.png` shows the selected orc Barbarian holding an axe, with both starting weapon choices legible beneath her portrait.
+- `hero_gear/02-wizard.png` shows the full human Wizard from hat to boots, with glowing staff, quarterstaff label and magic marker unobstructed.
+- `hero_gear/03-gnome-crossbow.png` shows the neutral gnome Ranger above clearly labeled crossbow and dagger icons, with the descent button fully visible.
 
 ### `hero_lineup`
 
@@ -592,12 +596,12 @@ Run `godot-poc/tests/run.sh` without names for the full suite. Open each image u
 
 ### `hud_sizes`
 
-- `hud_sizes/01-width-1067.png` shows Wilhelmina’s expanded status and the large minimap flanking the door prompt without obscuring the direction arrows.
-- `hud_sizes/02-width-1201.png` shows the door question above the room and a two-line welcome message clear of the centered toolbar.
-- `hud_sizes/03-width-1391.png` shows Look and Map beside Cast on the wider toolbar, with the highlighted wizard clear of the prompt.
-- `hud_sizes/04-width-1600.png` shows the full toolbar including Spells, a single-line welcome message and the door prompt between the corner panels.
-- `hud_sizes/05-compact-status.png` shows the detailed status card after cancellation, with keyboard shortcuts restored and My tile and Guide above the toolbar.
-- `hud_sizes/06-resized-pack.png` shows the selected quarterstaff, fully visible equipment and action panels, and a partially visible fourth row inside the scrolling grid.
+- `hud_sizes/01-width-1067.png` shows Wilhelmina’s hat fully inside the rectangular frame, readable Health and Power values, and both door prompt buttons.
+- `hud_sizes/02-width-1201.png` shows a clear gap between Gear and the door prompt, with the wizard’s shoulders contained and no stray magic.
+- `hud_sizes/03-width-1391.png` shows Look and Map fitting beside Cast while the wizard portrait and the two door choices remain clear.
+- `hud_sizes/04-width-1600.png` shows the complete Spells shortcut, a single line of welcome text, and a clean wizard portrait beside the quarterstaff label.
+- `hud_sizes/05-compact-status.png` shows the up staircase indicator, unobstructed My tile and Guide buttons, and readable shortcut badges after cancelling.
+- `hud_sizes/06-resized-pack.png` shows Wilhelmina centered inside the gold medallion without magic fragments, with quarterstaff actions readable beside the scrolling item grid.
 
 ### `identify_pick`
 
@@ -670,16 +674,16 @@ Run `godot-poc/tests/run.sh` without names for the full suite. Open each image u
 
 ### `large_interface`
 
-- `large_interface/01-introduction.png` shows Tala’s illustrated quest introduction with the stair objective and both entry and backstory buttons fully visible.
-- `large_interface/02-playing.png` shows Tala beside her cat on the upstairs tile, with readable health, minimap, spell controls and welcome text.
-- `large_interface/03-inventory.png` shows the selected quarterstaff, equipment slots, damage comparison and item actions fitting within the enlarged inventory panel.
-- `large_interface/04-help.png` shows the Basics tab with illustrated stair and wall search instructions above a separate Close button.
-- `large_interface/05-history.png` shows the complete prologue and first turn greeting beneath search and filter controls, with Close highlighted.
-- `large_interface/06-palette.png` shows the Commands search field, category list and highlighted Look here action above the red dungeon exit warning.
-- `large_interface/07-settings.png` shows the Play settings with gold pickup selected, readable movement choices and a separate footer for defaults and closing.
-- `large_interface/08-game_menu.png` shows the centered pause menu with Resume highlighted and clearly distinguished save and quit choices over the dimmed HUD.
-- `large_interface/09-transfers.png` shows an empty floor pane beside eleven pack stacks, with scrolling confined to the list above the transfer controls.
-- `large_interface/10-spells.png` shows Force bolt and Confuse monster side by side with distinct Aim and Cast labels, costs and pin buttons.
+- `large_interface/01-introduction.png` shows Tala’s Amulet of Yendor introduction, the stairs objective and both footer buttons clear of the artwork.
+- `large_interface/02-playing.png` shows Tala’s hat and face inside the portrait frame, with quarterstaff, health, power and all action labels readable.
+- `large_interface/03-inventory.png` shows the Wizard’s face and hat centered between equipment slots, with the selected quarterstaff and its actions readable.
+- `large_interface/04-help.png` shows the Basics tab with illustrated stairs and hidden door instructions above the scrollable guide’s separate Close button.
+- `large_interface/05-history.png` shows the full prologue and first turn greeting beneath the search field and eight readable filter tabs.
+- `large_interface/06-palette.png` shows the focused command search, highlighted Look here action and red dungeon exit warning above keyboard navigation hints.
+- `large_interface/07-settings.png` shows Play settings with Gold only and Arrows & hjkl selected, leaving room for reset and close controls.
+- `large_interface/08-game_menu.png` shows Tala’s pause menu with Resume highlighted, seed 1001 visible and separate save and quit buttons.
+- `large_interface/09-transfers.png` shows an empty floor beside eleven pack stacks, with the scrollbar and bottom transfer controls clearly separated.
+- `large_interface/10-spells.png` shows Force bolt and Confuse monster side by side with readable power costs, failure rates and pin buttons.
 
 ### `last_room`
 
@@ -1095,14 +1099,14 @@ Run `godot-poc/tests/run.sh` without names for the full suite. Open each image u
 
 ### `portrait_gallery`
 
-- `portrait_gallery/01-portraits-01.png` shows five dwarf and four elf portraits on stone and striped backgrounds with legible labels and distinct weapon outlines.
-- `portrait_gallery/02-portraits-10.png` shows two elf wizards and seven gnomes with intact staffs, lanterns and clubs on both backgrounds.
-- `portrait_gallery/03-portraits-19.png` shows three gnomes above six humans with unobscured role labels and clean edges around hats, clubs and spell effects.
-- `portrait_gallery/04-portraits-28.png` shows nine human figures including healers, knights and monks, with full silhouettes and readable labels beneath each pair.
-- `portrait_gallery/05-portraits-37.png` shows nine human portraits from ranger through wizard with distinct capes, weapons and backpacks against both backgrounds.
-- `portrait_gallery/06-portraits-46.png` shows a human wizard and eight orcs with intact outlines around axes, bows and magical effects above readable captions.
-- `portrait_gallery/07-gear-medallions.png` shows 54 evenly spaced circular portraits with all faces visible inside gold rims on teal backgrounds.
-- `portrait_gallery/08-hero-cards.png` shows 54 readable busts with unobscured faces, though the human wizard crops leave purple magic fragments along their left edges.
+- `portrait_gallery/01-portraits-01.png` shows the dwarves’ pickaxes and elven bows intact against both backgrounds, with all nine captions fully visible.
+- `portrait_gallery/02-portraits-10.png` shows both elf wizards’ purple effects visible around their staffs and spellbook, clear of the caption strip.
+- `portrait_gallery/03-portraits-19.png` shows a distinct purple wisp beside the male gnome wizard’s hat and blue flames rising from his book.
+- `portrait_gallery/04-portraits-28.png` shows the knights’ sword tips and monks’ trailing robes within their panels, with legible labels beneath both backgrounds.
+- `portrait_gallery/05-portraits-37.png` shows the human wizard’s glowing staff and floating orb entirely visible beside her cloak, clear of the adjacent Valkyrie.
+- `portrait_gallery/06-portraits-46.png` shows the human and orc wizards’ staff flames within bounds, with clear silhouettes and readable captions on all three rows.
+- `portrait_gallery/07-gear-medallions.png` shows all 54 faces inside gold rings, with blue book fire at the male gnome wizard’s lower left edge.
+- `portrait_gallery/08-hero-cards.png` shows purple spellbook flames cropped at the right edges of the female elf and orc wizards’ rectangular portraits.
 
 ### `potion_stack`
 
@@ -1397,11 +1401,11 @@ Run `godot-poc/tests/run.sh` without names for the full suite. Open each image u
 
 ### `spells_and_skills`
 
-- `spells_and_skills/01-spellbook.png` shows two spellbook entries with letter shortcuts, memory, casting failure, pin buttons and sorting controls.
-- `spells_and_skills/02-cast-choose.png` shows both cast options beneath the Power total and warning about immediate casting with letter keys.
-- `spells_and_skills/03-cast-direction.png` shows the highlighted chest east of Morwen beside a tooltip explaining casting and cancellation.
-- `spells_and_skills/04-extended-palette.png` shows a focused command field above a scrollable list with Adjust highlighted and navigation instructions below.
-- `spells_and_skills/05-skills.png` shows separate fighting, weapon and spellcasting columns with clear rank diamonds and a weapon scrollbar.
+- `spells_and_skills/01-spellbook.png` shows Morwen’s spellbook with complete Force bolt and Protection cards above the Sort and Close controls.
+- `spells_and_skills/02-cast-choose.png` shows seven available power and distinct Aim and Cast labels for Force bolt and Protection.
+- `spells_and_skills/03-cast-direction.png` shows Morwen aiming Force bolt east at a highlighted chest, with the tooltip clear of her portrait and target.
+- `spells_and_skills/04-extended-palette.png` shows the focused extended command search with adjust highlighted and unobstructed keyboard instructions below the list.
+- `spells_and_skills/05-skills.png` shows three distinct skill columns with Basic ranks for quarterstaff, attack spells and enchantment spells clearly marked.
 
 ### `split_stacks`
 
