@@ -140,18 +140,26 @@ func run() -> void:
 	# Staying by this door does not freeze the inventory or its letters.
 	var tool := CellActions._unlock_tool(game.state)
 	var icon := ItemText.icon(tool.item, game.state)
+	var id := int(tool.item.objectId)
+	var slot := game.quick_items.ids.find(id)
+	if not expect(slot >= 0, "the starting pick has a shortcut"):
+		return
+	turn = game.state.status.turn()
 	expect(game.hud.action_bar._context_box.get_child(0).icon == icon, "a lock pick has its own icon")
 	mark()
 	game.send_keys("d" + tool.letter)
 	await wait_for_command_prompt()
 	await get_tree().create_timer(0.2).timeout
 	await screenshot("pick-dropped")
+	expect(game.quick_items.ids[slot] == 0, "the shortcut is free while the tool is on the floor")
 	expect(_unlock_action().is_empty() and _bar_labels().has("Kick it open"), "dropping the pick leaves only the kick for this lock")
 	mark()
 	game.send_keys(",")
 	await wait_for_command_prompt()
 	await get_tree().create_timer(0.2).timeout
 	await screenshot("pick-returned")
+	expect(game.quick_items.ids[slot] == id and game.quick_items.ids.count(id) == 1, "the same pick returns to its slot once")
+	expect(game.state.status.turn() == turn + 2, "only the drop and pickup cost turns")
 	expect(not _unlock_action().is_empty() and game.hud.action_bar._context_box.get_child(0).icon == icon, "picking up the tool restores the choice")
 	settings.contextual_prompts = saved_level
 

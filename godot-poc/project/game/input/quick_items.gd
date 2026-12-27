@@ -16,6 +16,8 @@ var _spell_costs := {}
 var _power := -1
 var _shot_id := 0
 var _refill := -1
+# One absent object per empty slot. Only its original ID can reclaim it.
+var _away := {}
 
 
 func setup(game_state: GameState) -> void:
@@ -101,6 +103,12 @@ func _at_prompt(request: Dictionary) -> void:
 						continue
 					if (saved[i] is int and saved[i] > 0) or (saved[i] is String and not saved[i].is_empty()):
 						ids[i] = saved[i]
+			var away: Variant = config.get_value(_hero, "away", {})
+			if away is Dictionary:
+				for i in COUNT:
+					var id: Variant = away.get(i)
+					if is_same(ids[i], 0) and i != _refill and id is int and id > 0 and not ids.has(id):
+						_away[i] = id
 		else:
 			# A few useful, familiar items to start. Leave room for the player.
 			var meal := ItemActions.supply(state, "food")
@@ -130,7 +138,14 @@ func _at_prompt(request: Dictionary) -> void:
 	_shot_id = 0
 	for i in COUNT:
 		if ids[i] is int and ids[i] != 0 and item_at(i).is_empty():
+			if i != _refill:
+				_away[i] = ids[i]
 			ids[i] = 0
+			edited = true
+		elif _away.has(i) and not find_item(_away[i]).is_empty():
+			if is_same(ids[i], 0) and not ids.has(_away[i]):
+				ids[i] = _away[i]
+			_away.erase(i)
 			edited = true
 	# After spending a pinned stack, NetHack may ready a recovered arrow
 	# under a different object ID. Restore Fire in the same empty slot.
@@ -164,6 +179,7 @@ func pin_spell(index: int, spell: String) -> void:
 func _assign(index: int, id: Variant) -> void:
 	if index < 0 or index >= COUNT or is_same(ids[index], id):
 		return
+	_away.erase(index)
 	if index == _refill:
 		_refill = -1
 	var previous := ids.find(id)
@@ -183,6 +199,7 @@ func _save() -> void:
 		return
 	config.set_value(_hero, "slots", Array(ids))
 	config.set_value(_hero, "refill", _refill)
+	config.set_value(_hero, "away", _away)
 	var pinned_costs := {}
 	for id in ids:
 		if id is String and spell_cost(id) > 0:

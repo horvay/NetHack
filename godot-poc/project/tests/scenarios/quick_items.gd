@@ -95,6 +95,53 @@ func run() -> void:
 	expect(not ItemText.display_name(_lamp()).contains("(lit)") and game.state.status.turn() == turn + 2, "one click snuffs the lamp and the prompt cost no extra turns")
 	expect(ItemText.icon(_lamp(), game.state) == cold, "snuffing the lamp restores the empty chimney")
 	await screenshot("lamp-off")
+	await _recover_lamp(id)
+
+
+func _recover_lamp(id: int) -> void:
+	var drop := "d" + char(int(_lamp().selector))
+	mark()
+	game.send_keys(drop)
+	await wait_for_command_prompt()
+	await _settle()
+	if not expect(game.quick_items.ids[4] == 0, "the dropped lamp frees F7"):
+		return
+	mark()
+	await type_text("S")
+	await wait_for_named("shim_yn_function")
+	await type_text("y")
+	await wait_for_game_end()
+	await _settle()
+	var saved := session.catalog().saves().filter(func(s: Dictionary) -> bool: return s.name == "Light")
+	if not expect(saved.size() == 1, "saved with the lamp on the floor"):
+		return
+	if app.has_node("EndScreen"):
+		app.get_node("EndScreen").queue_free()
+	mark()
+	game = app.continue_game(saved[0])
+	await wait_for_command_prompt()
+	await _settle()
+	var turn := game.state.status.turn()
+	mark()
+	await type_text(",")
+	await wait_for_command_prompt()
+	await _settle()
+	expect(game.quick_items.ids[4] == id and game.state.status.turn() == turn + 1, "the recovered lamp returns to F7 after a restore")
+	await screenshot("lamp-recovered")
+	mark()
+	game.send_keys("d" + char(int(_lamp().selector)))
+	await wait_for_command_prompt()
+	await _settle()
+	var other := int(ItemText.equipped(game.state, 0x200).get("objectId", 0))
+	if not expect(other > 0, "the hero can put the quiver on F7"):
+		return
+	game.quick_items.assign(4, other)
+	mark()
+	await type_text(",")
+	await wait_for_command_prompt()
+	await _settle()
+	expect(not _lamp().is_empty() and not game.quick_items.ids.has(id) and game.quick_items.ids[4] == other, "a replacement pin takes priority")
+	await screenshot("kept-pin")
 
 
 func _lamp() -> Dictionary:
