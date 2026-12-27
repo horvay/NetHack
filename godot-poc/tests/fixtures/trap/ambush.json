@@ -1,0 +1,35 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "trap/ambush",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 7, "lit": true, "suppressAdjacentMonsters": true, "pet": "none",
+    "map": { "topLeft": { "dx": -5, "dy": -3 }, "rows": [
+      "-----------",
+      "|.........|",
+      "|.........|",
+      "|....@....|",
+      "|.........|",
+      "|.........|",
+      "-----------"
+    ] },
+    "terrain": [
+      { "at": { "dx": -1, "dy": -1 }, "type": "trap-arrow" },
+      { "at": { "dx": 1, "dy": -1 }, "type": "trap-bear" }
+    ]
+  },
+  "ground": [
+    { "at": { "dx": 0, "dy": 1 }, "object": { "typeId": "AMULET_OF_LIFE_SAVING", "identityKnown": true } }
+  ],
+  "monsters": [
+    { "at": { "dx": -3, "dy": 0 }, "typeId": "LITTLE_DOG", "attitude": "tame" },
+    { "at": { "dx": 3, "dy": 0 }, "typeId": "SEWER_RAT", "attitude": "hostile" }
+  ],
+  "inventory": [
+    { "typeId": "LONG_SWORD", "equipped": "wielded" }
+  ],
+  "expectedPublicFacts": {
+    "mapAffordances": ["little dog", "sewer rat", "arrow trap", "bear trap", "amulet of life saving"]
+  }
+}

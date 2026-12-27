@@ -89,6 +89,7 @@ staticfn void electron_test_parse_event_results(const char **,
                                                 struct electron_test_scenario_v1 *);
 staticfn void electron_test_parse_scenario_v1(const char *,
                                               struct electron_test_scenario_v1 *);
+staticfn boolean electron_test_load_scenario(struct electron_test_scenario_v1 *);
 staticfn void electron_test_prepare_identity_from_scenario(void);
 staticfn void electron_test_apply_identity(const struct electron_test_scenario_v1 *);
 staticfn boolean electron_test_terrain_passable(int, int);
@@ -1503,6 +1504,10 @@ electron_test_terrain_type_from_string(const char *type_id, int *door_mask, int 
     if (!strcmp(type_id, "trap-hole")) { *trap = HOLE; return ROOM; }
     if (!strcmp(type_id, "trap-door")) { *trap = TRAPDOOR; return ROOM; }
     if (!strcmp(type_id, "trap-pit")) { *trap = PIT; return ROOM; }
+    if (!strcmp(type_id, "trap-arrow")) { *trap = ARROW_TRAP; return ROOM; }
+    if (!strcmp(type_id, "trap-dart")) { *trap = DART_TRAP; return ROOM; }
+    if (!strcmp(type_id, "trap-rock")) { *trap = ROCKTRAP; return ROOM; }
+    if (!strcmp(type_id, "trap-board")) { *trap = SQKY_BOARD; return ROOM; }
     if (!strcmp(type_id, "trap-bear")) { *trap = BEAR_TRAP; return ROOM; }
     if (!strcmp(type_id, "trap-web")) { *trap = WEB; return ROOM; }
     return INVALID_TYPE;
@@ -3056,21 +3061,33 @@ electron_test_apply_identity(const struct electron_test_scenario_v1 *scenario)
         flags.initalign = scenario->alignment;
 }
 
+staticfn boolean
+electron_test_load_scenario(struct electron_test_scenario_v1 *scenario)
+{
+    /* The bridge resolves an absolute path which may exceed nh_getenv's
+       BUFSZ/2 limit.  We validate it in place and pass it directly to fopen.
+       Only the short scenario id is ever formatted into a message. */
+    const char *path = getenv("NH_TEST_SCENARIO");
+    const char *id = nh_getenv("NH_TEST_SCENARIO_ID");
+    char *json;
+
+    if (!path || !*path)
+        return FALSE;
+    electron_test_require_runtime_gate(id);
+    electron_test_validate_resolved_path(path, id);
+    json = electron_test_read_file(path);
+    electron_test_parse_scenario_v1(json, scenario);
+    free(json);
+    return TRUE;
+}
+
 staticfn void
 electron_test_prepare_identity_from_scenario(void)
 {
-    const char *path = nh_getenv("NH_TEST_SCENARIO");
-    char *json;
     struct electron_test_scenario_v1 scenario;
 
-    if (!path || !*path)
-        return;
-    electron_test_require_runtime_gate(nh_getenv("NH_TEST_SCENARIO_ID"));
-    electron_test_validate_resolved_path(path, nh_getenv("NH_TEST_SCENARIO_ID"));
-    json = electron_test_read_file(path);
-    electron_test_parse_scenario_v1(json, &scenario);
-    free(json);
-    electron_test_apply_identity(&scenario);
+    if (electron_test_load_scenario(&scenario))
+        electron_test_apply_identity(&scenario);
 }
 
 staticfn boolean
@@ -4048,18 +4065,11 @@ electron_test_build_expected_facts(const struct electron_test_scenario_v1 *scena
 staticfn void
 maybe_setup_electron_json_test_scenario(void)
 {
-    const char *path = nh_getenv("NH_TEST_SCENARIO");
-    char *json, facts[4096];
+    char facts[4096];
     struct electron_test_scenario_v1 scenario;
 
-    if (!path || !*path)
+    if (!electron_test_load_scenario(&scenario))
         return;
-    electron_test_require_runtime_gate(nh_getenv("NH_TEST_SCENARIO_ID"));
-    electron_test_validate_resolved_path(path, nh_getenv("NH_TEST_SCENARIO_ID"));
-
-    json = electron_test_read_file(path);
-    electron_test_parse_scenario_v1(json, &scenario);
-    free(json);
 
     /* Parsing and ordinary placement preflight complete before mutation.
        Version two inventories are installed before travel so authentic

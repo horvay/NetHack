@@ -1,0 +1,38 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "container/storeroom",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 7, "lit": true, "suppressAdjacentMonsters": true, "pet": "none",
+    "map": { "topLeft": { "dx": -5, "dy": -3 }, "rows": [
+      "-----------",
+      "|.........|",
+      "|.........|",
+      "|....@....|",
+      "|.........|",
+      "|.........|",
+      "-----------"
+    ] }
+  },
+  "ground": [
+    { "at": { "dx": -2, "dy": -1 }, "object": {
+      "typeId": "CHEST", "locked": false, "trap": "none", "contents": [{ "typeId": "DAGGER" }] } },
+    { "at": { "dx": 0, "dy": -1 }, "object": {
+      "typeId": "LARGE_BOX", "locked": false, "trap": "none", "contents": [{ "typeId": "APPLE" }] } },
+    { "at": { "dx": 2, "dy": -1 }, "object": { "typeId": "ICE_BOX" } },
+    { "at": { "dx": -3, "dy": 1 }, "object": { "typeId": "GOLD_PIECE", "quantity": 36 } },
+    { "at": { "dx": 3, "dy": 1 }, "object": { "typeId": "SKELETON_KEY" } }
+  ],
+  "monsters": [],
+  "inventory": [
+    { "typeId": "SACK", "locked": false, "trap": "none", "contents": [] },
+    { "typeId": "BAG_OF_HOLDING", "locked": false, "trap": "none", "contents": [] },
+    { "typeId": "BAG_OF_TRICKS", "identityKnown": true, "charges": 4 },
+    { "typeId": "SCR_IDENTIFY", "identityKnown": true, "beatitude": "uncursed" }
+  ],
+  "expectedPublicFacts": {
+    "mapAffordances": ["chest", "large box", "ice box"],
+    "containerRows": ["dagger", "apple"]
+  }
+}

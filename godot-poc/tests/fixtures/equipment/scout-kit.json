@@ -1,0 +1,40 @@
+{
+  "schema": "nethack-electron-test-scenario/v1",
+  "id": "equipment/scout-kit",
+  "phase": "after-level-and-hero-before-first-draw",
+  "hero": { "placement": "current" },
+  "level": {
+    "safeAreaAroundHero": 8, "lit": true, "suppressAdjacentMonsters": true, "pet": "none",
+    "map": { "topLeft": { "dx": -5, "dy": -3 }, "rows": [
+      "-------------",
+      "|...........|",
+      "|...........|",
+      "|....@......|",
+      "|...........|",
+      "|...........|",
+      "-------------"
+    ] },
+    "terrain": [
+      { "at": { "dx": -2, "dy": -1 }, "type": "trap-dart" },
+      { "at": "north", "type": "trap-rock" },
+      { "at": { "dx": 2, "dy": -1 }, "type": "trap-board" }
+    ]
+  },
+  "ground": [
+    { "at": "south", "object": { "typeId": "CRAM_RATION", "identityKnown": true } }
+  ],
+  "monsters": [
+    { "at": { "dx": -3, "dy": 1 }, "typeId": "SHRIEKER", "attitude": "hostile", "asleep": true },
+    { "at": { "dx": 3, "dy": 1 }, "typeId": "VIOLET_FUNGUS", "attitude": "hostile", "asleep": true }
+  ],
+  "inventory": [
+    { "typeId": "CROSSBOW", "beatitude": "uncursed", "equipped": "wielded" },
+    { "typeId": "CROSSBOW_BOLT", "quantity": 12, "beatitude": "uncursed", "equipped": "quivered" },
+    { "typeId": "WAN_MAGIC_MISSILE", "charges": 3, "beatitude": "uncursed", "identityKnown": true },
+    { "typeId": "CRAM_RATION", "quantity": 5, "beatitude": "uncursed", "identityKnown": true }
+  ],
+  "expectedPublicFacts": {
+    "mapAffordances": ["dart trap", "falling rock trap", "squeaky board", "shrieker", "violet fungus"],
+    "inventoryRows": ["crossbow", "12 crossbow bolts", "wand of magic missile", "5 cram rations"]
+  }
+}
