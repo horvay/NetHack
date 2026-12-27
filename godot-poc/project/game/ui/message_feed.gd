@@ -189,6 +189,13 @@ func _render(animate: bool) -> void:
 		var found := false
 		for i in range(groups.size() - 1, -1, -1):
 			var entry: Dictionary = groups[i][0]
+			# On arrival NetHack can describe the same floor item on
+			# both sides of the greeting. Keep both lines in History.
+			if entry.text.begins_with("You see here ") and i + 1 < groups.size():
+				var next: Dictionary = groups[i + 1][0]
+				if entry.text == next.text and entry.turn == next.turn:
+					groups.remove_at(i)
+					continue
 			if entry.text in ["You find a hidden door.", "You find a hidden passage."]:
 				found = true
 				# An extra click after discovery really spends a turn.
